@@ -21,13 +21,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.cos
+import kotlin.math.roundToInt
 
 data class Place(
     val name: String,
@@ -47,14 +56,22 @@ enum class PlaceCategory(val label: String) {
 }
 
 // Data tempat dari OpenStreetMap lewat Overpass API (gratis, tanpa API key, tanpa rating).
+// Kedua server ditanya bersamaan dan jawaban tercepat yang dipakai.
 object PlaceFinder {
     private val servers = listOf(
         "https://overpass-api.de/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter"
     )
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun query(category: PlaceCategory, lat: Double, lon: Double, radius: Int): String {
-        val around = String.format(Locale.US, "(around:%d,%.5f,%.5f)", radius, lat, lon)
+        // Pencarian dalam kotak lebih ringan bagi server daripada pencarian melingkar.
+        val dLat = radius / 111_320.0
+        val dLon = radius / (111_320.0 * cos(Math.toRadians(lat)))
+        val around = String.format(
+            Locale.US, "(%.5f,%.5f,%.5f,%.5f)",
+            lat - dLat, lon - dLon, lat + dLat, lon + dLon
+        )
         val body = when (category) {
             PlaceCategory.COFFEE -> "nwr[\"amenity\"=\"cafe\"]$around;"
             PlaceCategory.BREAKFAST ->
@@ -66,20 +83,27 @@ object PlaceFinder {
                 "nwr[\"amenity\"~\"^(restaurant|fast_food|food_court)\$\"]$around;"
             PlaceCategory.FAVORITES -> ""
         }
-        return "[out:json][timeout:25];($body);out center tags 100;"
+        return "[out:json][timeout:12];($body);out center qt 150;"
     }
 
     // Mengembalikan null bila semua server gagal (misalnya tidak ada internet).
     suspend fun find(
-        category: PlaceCategory, lat: Double, lon: Double, radius: Int = 5000
-    ): List<Place>? = withContext(Dispatchers.IO) {
+        category: PlaceCategory, lat: Double, lon: Double, radius: Int = 3000
+    ): List<Place>? {
         val q = query(category, lat, lon, radius)
-        for (server in servers) {
-            val raw = runCatching { post(server, q) }.getOrNull() ?: continue
-            val parsed = runCatching { parse(raw, lat, lon) }.getOrNull()
-            if (parsed != null) return@withContext parsed
+        val first = CompletableDeferred<List<Place>?>()
+        val failures = AtomicInteger(0)
+        servers.forEach { server ->
+            scope.launch {
+                val result = runCatching { parse(post(server, q), lat, lon, radius) }.getOrNull()
+                if (result != null) {
+                    first.complete(result)
+                } else if (failures.incrementAndGet() == servers.size) {
+                    first.complete(null)
+                }
+            }
         }
-        null
+        return first.await()
     }
 
     private fun post(server: String, query: String): String {
@@ -87,8 +111,8 @@ object PlaceFinder {
         try {
             connection.requestMethod = "POST"
             connection.doOutput = true
-            connection.connectTimeout = 15000
-            connection.readTimeout = 30000
+            connection.connectTimeout = 6000
+            connection.readTimeout = 15000
             connection.setRequestProperty("User-Agent", "RideTrack/1.0 (Android)")
             connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             connection.outputStream.use {
@@ -101,7 +125,7 @@ object PlaceFinder {
         }
     }
 
-    private fun parse(raw: String, originLat: Double, originLon: Double): List<Place> {
+    private fun parse(raw: String, originLat: Double, originLon: Double, radius: Int): List<Place> {
         val elements = JSONObject(raw).getJSONArray("elements")
         val result = mutableListOf<Place>()
         for (i in 0 until elements.length()) {
@@ -115,6 +139,11 @@ object PlaceFinder {
             val lon = if (element.has("lon")) element.getDouble("lon") else center?.optDouble("lon") ?: continue
             if (lat.isNaN() || lon.isNaN()) continue
 
+            val distance = FloatArray(1)
+            Location.distanceBetween(originLat, originLon, lat, lon, distance)
+            // Kotak pencarian lebih luas di pojoknya daripada lingkaran, jadi yang terlalu jauh dibuang.
+            if (distance[0] > radius) continue
+
             val kind = when {
                 tags.optString("amenity") == "cafe" -> "Kafe"
                 tags.optString("shop") == "bakery" -> "Toko roti"
@@ -123,8 +152,6 @@ object PlaceFinder {
                 tags.optString("amenity") == "food_court" -> "Pujasera"
                 else -> "Tempat makan"
             }
-            val distance = FloatArray(1)
-            Location.distanceBetween(originLat, originLon, lat, lon, distance)
 
             result += Place(
                 name = name,
@@ -140,6 +167,68 @@ object PlaceFinder {
         return result.distinctBy { it.name to (it.lat * 1000).toInt() to (it.lon * 1000).toInt() }
             .sortedBy { it.distance }
             .take(40)
+    }
+}
+
+data class CachedPlaces(val places: List<Place>, val savedAt: Long)
+
+// Hasil pencarian terakhir disimpan di HP, jadi dibuka lagi langsung tampil (bahkan saat offline).
+object PlaceCache {
+    private fun file(
+        context: Context, category: PlaceCategory, lat: Double, lon: Double, radius: Int
+    ): File {
+        // Kotak sekitar 2 km: pencarian dari posisi yang berdekatan memakai cache yang sama.
+        val cell = "${(lat * 50).roundToInt()}_${(lon * 50).roundToInt()}"
+        val dir = File(context.cacheDir, "places").apply { mkdirs() }
+        return File(dir, "${category.name}_${radius}_$cell.json")
+    }
+
+    fun load(
+        context: Context, category: PlaceCategory, lat: Double, lon: Double, radius: Int
+    ): CachedPlaces? = runCatching {
+        val json = JSONObject(file(context, category, lat, lon, radius).readText())
+        val array = json.getJSONArray("items")
+        val places = List(array.length()) {
+            val item = array.getJSONObject(it)
+            val placeLat = item.getDouble("lat")
+            val placeLon = item.getDouble("lon")
+            val distance = FloatArray(1)
+            Location.distanceBetween(lat, lon, placeLat, placeLon, distance)
+            Place(
+                name = item.getString("name"),
+                lat = placeLat,
+                lon = placeLon,
+                kind = item.getString("kind"),
+                distance = distance[0],
+                hours = item.optString("hours").ifBlank { null },
+                cuisine = item.optString("cuisine").ifBlank { null }
+            )
+        }.sortedBy { it.distance }
+        CachedPlaces(places, json.getLong("savedAt"))
+    }.getOrNull()
+
+    fun save(
+        context: Context, category: PlaceCategory, lat: Double, lon: Double, radius: Int,
+        places: List<Place>
+    ) {
+        runCatching {
+            val array = JSONArray()
+            places.forEach {
+                array.put(
+                    JSONObject()
+                        .put("name", it.name)
+                        .put("lat", it.lat)
+                        .put("lon", it.lon)
+                        .put("kind", it.kind)
+                        .put("hours", it.hours ?: "")
+                        .put("cuisine", it.cuisine ?: "")
+                )
+            }
+            val json = JSONObject()
+                .put("savedAt", System.currentTimeMillis())
+                .put("items", array)
+            file(context, category, lat, lon, radius).writeText(json.toString())
+        }
     }
 }
 
@@ -178,6 +267,9 @@ fun PlacesScreen(onClose: () -> Unit) {
     var noLocation by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
     var origin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var radius by remember { mutableIntStateOf(3000) }
+    var updatedAt by remember { mutableStateOf<Long?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
 
     var favorites by remember { mutableStateOf(FavoriteStore.list(context)) }
     var editing by remember { mutableStateOf<SavedPlace?>(null) }
@@ -185,10 +277,12 @@ fun PlacesScreen(onClose: () -> Unit) {
 
     BackHandler(onBack = onClose)
 
-    LaunchedEffect(category, reload) {
+    LaunchedEffect(category, reload, radius) {
         places = null
         failed = false
         noLocation = false
+        updatedAt = null
+        refreshing = false
         origin = weatherLocation(context)
         if (category == PlaceCategory.FAVORITES) return@LaunchedEffect
 
@@ -197,8 +291,30 @@ fun PlacesScreen(onClose: () -> Unit) {
             noLocation = true
             return@LaunchedEffect
         }
-        val result = PlaceFinder.find(category, position.first, position.second)
-        if (result == null) failed = true else places = result
+
+        // Tampilkan hasil lama dulu (instan), lalu perbarui di latar belakang bila sudah > 30 menit.
+        val cached = withContext(Dispatchers.IO) {
+            PlaceCache.load(context, category, position.first, position.second, radius)
+        }
+        if (cached != null) {
+            places = cached.places
+            updatedAt = cached.savedAt
+        }
+        val age = if (cached != null) System.currentTimeMillis() - cached.savedAt else Long.MAX_VALUE
+        if (age > 30 * 60 * 1000L) {
+            refreshing = true
+            val result = PlaceFinder.find(category, position.first, position.second, radius)
+            if (result != null) {
+                withContext(Dispatchers.IO) {
+                    PlaceCache.save(context, category, position.first, position.second, radius, result)
+                }
+                places = result
+                updatedAt = System.currentTimeMillis()
+            } else if (cached == null) {
+                failed = true
+            }
+            refreshing = false
+        }
     }
 
     Column(
@@ -239,12 +355,40 @@ fun PlacesScreen(onClose: () -> Unit) {
             if (category == PlaceCategory.FAVORITES) {
                 "Tempat yang kamu simpan sendiri, lengkap dengan rating dan catatan."
             } else {
-                "Radius 5 km dari posisimu. Data OpenStreetMap, tanpa rating dan bisa belum lengkap."
+                "Radius ${radius / 1000} km dari posisimu. Data OpenStreetMap, tanpa rating dan bisa belum lengkap."
             },
             color = Color.Gray,
             fontSize = 11.sp
         )
-        Spacer(Modifier.height(12.dp))
+        if (category != PlaceCategory.FAVORITES) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val stamp = updatedAt
+                val minutes = if (stamp != null) (System.currentTimeMillis() - stamp) / 60_000 else 0L
+                Text(
+                    when {
+                        refreshing && places != null -> "Memperbarui..."
+                        stamp == null -> ""
+                        minutes < 1 -> "Diperbarui baru saja"
+                        minutes < 60 -> "Diperbarui $minutes menit lalu"
+                        else -> "Diperbarui ${minutes / 60} jam lalu"
+                    },
+                    color = Color.Gray,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { radius = if (radius < 8000) 8000 else 3000 }) {
+                    Text(
+                        if (radius < 8000) "CARI LEBIH JAUH (8 KM)" else "KEMBALI KE 3 KM",
+                        color = orange,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
 
         if (category == PlaceCategory.FAVORITES) {
             Button(
@@ -330,7 +474,7 @@ fun PlacesScreen(onClose: () -> Unit) {
                     onRetry = { reload++ }
                 )
                 list == null -> Text("Mencari tempat terdekat...", color = Color.Gray)
-                list.isEmpty() -> Text("Tidak ada tempat ditemukan dalam 5 km.", color = Color.Gray)
+                list.isEmpty() -> Text("Tidak ada tempat ditemukan dalam ${radius / 1000} km.", color = Color.Gray)
                 else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(list) { place ->
                         // Rating pribadi muncul bila tempat ini sudah kamu simpan (nama sama).
