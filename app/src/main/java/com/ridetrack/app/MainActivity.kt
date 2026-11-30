@@ -28,10 +28,14 @@ class MainActivity : ComponentActivity() {
         if (!RideState.live.active) RideStore.recover(this)
         setContent {
             var showHistory by remember { mutableStateOf(false) }
-            if (showHistory) {
-                HistoryScreen(onClose = { showHistory = false })
-            } else {
-                Dashboard(onHistory = { showHistory = true })
+            var showPlaces by remember { mutableStateOf(false) }
+            when {
+                showHistory -> HistoryScreen(onClose = { showHistory = false })
+                showPlaces -> PlacesScreen(onClose = { showPlaces = false })
+                else -> Dashboard(
+                    onHistory = { showHistory = true },
+                    onPlaces = { showPlaces = true }
+                )
             }
         }
     }
@@ -45,7 +49,7 @@ private fun clock(totalSeconds: Long): String {
 }
 
 @Composable
-fun Dashboard(onHistory: () -> Unit) {
+fun Dashboard(onHistory: () -> Unit, onPlaces: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val orange = Color(0xFFFF6B00)
     val dark = Color(0xFF101010)
@@ -53,6 +57,16 @@ fun Dashboard(onHistory: () -> Unit) {
     val live = RideState.live
     val ride = live.ride
     val riding = live.active
+
+    // Live tracking: begitu perjalanan dimulai, langsung tawarkan pengiriman link.
+    var promptedId by remember { mutableStateOf<String?>(null) }
+    val liveId = LiveShare.id
+    LaunchedEffect(liveId, riding) {
+        if (riding && liveId != null && liveId != promptedId) {
+            promptedId = liveId
+            LiveShare.shareLink(context)
+        }
+    }
 
     // Cuaca: minta izin lokasi, lalu muat dan perbarui tiap 10 menit.
     var permissionTick by remember { mutableIntStateOf(0) }
@@ -251,8 +265,31 @@ fun Dashboard(onHistory: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
+        if (LiveShare.configured) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Live tracking", color = Color.White, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = LiveShare.enabled,
+                    onCheckedChange = { LiveShare.enabled = it },
+                    enabled = !riding
+                )
+            }
+            if (riding && LiveShare.id != null) {
+                TextButton(onClick = { LiveShare.shareLink(context) }) {
+                    Text("KIRIM LINK LIVE", color = orange)
+                }
+            }
+        }
+
         TextButton(onClick = onHistory) {
             Text("RIWAYAT", color = orange)
+        }
+
+        TextButton(onClick = onPlaces) {
+            Text("KOPI & SARAPAN TERDEKAT", color = orange)
         }
 
         Spacer(Modifier.height(12.dp))
