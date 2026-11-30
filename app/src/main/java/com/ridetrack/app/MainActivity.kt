@@ -26,15 +26,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!RideState.live.active) RideStore.recover(this)
+        ActiveRoute.restore(this)
         setContent {
             var showHistory by remember { mutableStateOf(false) }
-            var showPlaces by remember { mutableStateOf(false) }
+            var showRoutes by remember { mutableStateOf(false) }
             when {
                 showHistory -> HistoryScreen(onClose = { showHistory = false })
-                showPlaces -> PlacesScreen(onClose = { showPlaces = false })
+                showRoutes -> RoutesScreen(onClose = { showRoutes = false })
                 else -> Dashboard(
                     onHistory = { showHistory = true },
-                    onPlaces = { showPlaces = true }
+                    onRoutes = { showRoutes = true }
                 )
             }
         }
@@ -49,7 +50,7 @@ private fun clock(totalSeconds: Long): String {
 }
 
 @Composable
-fun Dashboard(onHistory: () -> Unit, onPlaces: () -> Unit) {
+fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val orange = Color(0xFFFF6B00)
     val dark = Color(0xFF101010)
@@ -187,14 +188,46 @@ fun Dashboard(onHistory: () -> Unit, onPlaces: () -> Unit) {
 
         Spacer(Modifier.height(24.dp))
 
-        if (riding) {
-            RouteMap(
-                points = ride.points,
-                follow = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-            )
+        val plan = ActiveRoute.selected?.points.orEmpty()
+        if (riding || plan.isNotEmpty()) {
+            ActiveRoute.selected?.let {
+                Text(
+                    "Rute: ${it.name}  •  " + formatNumber(it.distance / 1000f, 1) + " km",
+                    color = orange,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // Peringatan bila posisi menjauh dari rute yang dipilih.
+            val last = ride.points.lastOrNull()
+            val offRoute = if (riding && plan.size >= 2 && last != null) {
+                distanceToRoute(last.lat, last.lon, plan)
+            } else {
+                null
+            }
+            if (offRoute != null) {
+                Text(
+                    if (offRoute > 40f) "⚠ KELUAR JALUR ${offRoute.toInt()} m" else "Di jalur rute",
+                    color = if (offRoute > 40f) Color(0xFFFF5252) else Color(0xFF81C784),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // Peta dibuat ulang saat mulai/selesai: pratinjau rute sebelum GO, mengikuti posisi saat merekam.
+            key(riding) {
+                RouteMap(
+                    points = if (riding) ride.points else emptyList(),
+                    follow = riding,
+                    plan = plan,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                )
+            }
             Spacer(Modifier.height(24.dp))
         }
 
@@ -259,8 +292,8 @@ fun Dashboard(onHistory: () -> Unit, onPlaces: () -> Unit) {
             Text("RIWAYAT", color = orange)
         }
 
-        TextButton(onClick = onPlaces) {
-            Text("KOPI & SARAPAN TERDEKAT", color = orange)
+        TextButton(onClick = onRoutes) {
+            Text("RUTE SAYA", color = orange)
         }
 
         Spacer(Modifier.height(12.dp))
