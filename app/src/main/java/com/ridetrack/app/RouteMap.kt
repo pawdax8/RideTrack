@@ -1,6 +1,7 @@
 package com.ridetrack.app
 
 import android.annotation.SuppressLint
+import android.graphics.DashPathEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
@@ -26,7 +27,12 @@ import java.io.File
 // follow = true: peta mengikuti posisi terakhir. false: seluruh rute, bisa digeser.
 @SuppressLint("ClickableViewAccessibility")
 @Composable
-fun RouteMap(points: List<RoutePoint>, follow: Boolean, modifier: Modifier = Modifier) {
+fun RouteMap(
+    points: List<RoutePoint>,
+    follow: Boolean,
+    modifier: Modifier = Modifier,
+    plan: List<RoutePoint> = emptyList()
+) {
     val context = LocalContext.current
 
     val map = remember {
@@ -44,6 +50,15 @@ fun RouteMap(points: List<RoutePoint>, follow: Boolean, modifier: Modifier = Mod
             controller.setCenter(GeoPoint(-2.5, 118.0))
         }
     }
+    // Rute rencana (biru putus-putus) digambar paling bawah, di bawah jejak perjalanan.
+    val planLine = remember {
+        Polyline(map).apply {
+            outlinePaint.color = android.graphics.Color.rgb(33, 150, 243)
+            outlinePaint.strokeWidth = 10f
+            outlinePaint.pathEffect = DashPathEffect(floatArrayOf(24f, 16f), 0f)
+            map.overlays.add(0, this)
+        }
+    }
     val line = remember {
         Polyline(map).apply {
             outlinePaint.color = android.graphics.Color.rgb(255, 107, 0)
@@ -57,15 +72,25 @@ fun RouteMap(points: List<RoutePoint>, follow: Boolean, modifier: Modifier = Mod
         onDispose { map.onPause() }
     }
 
-    LaunchedEffect(points) {
+    LaunchedEffect(points, plan) {
         val route = points.map { GeoPoint(it.lat, it.lon) }
+        val planned = plan.map { GeoPoint(it.lat, it.lon) }
         line.setPoints(route)
-        if (route.isNotEmpty()) {
-            if (follow || route.size < 2) {
-                map.controller.setZoom(17.0)
-                map.controller.setCenter(route.last())
-            } else {
-                map.zoomToBoundingBox(BoundingBox.fromGeoPoints(route), false, 80)
+        planLine.setPoints(planned)
+        when {
+            route.isNotEmpty() -> {
+                if (follow || route.size < 2) {
+                    map.controller.setZoom(17.0)
+                    map.controller.setCenter(route.last())
+                } else {
+                    map.zoomToBoundingBox(BoundingBox.fromGeoPoints(route), false, 80)
+                }
+            }
+            // Belum ada jejak (misalnya sebelum GPS terkunci): tampilkan seluruh rute rencana.
+            planned.size >= 2 -> map.zoomToBoundingBox(BoundingBox.fromGeoPoints(planned), false, 80)
+            planned.size == 1 -> {
+                map.controller.setZoom(16.0)
+                map.controller.setCenter(planned.first())
             }
         }
         map.invalidate()
