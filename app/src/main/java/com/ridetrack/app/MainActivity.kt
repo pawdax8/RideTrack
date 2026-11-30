@@ -58,16 +58,6 @@ fun Dashboard(onHistory: () -> Unit, onPlaces: () -> Unit) {
     val ride = live.ride
     val riding = live.active
 
-    // Live tracking: begitu perjalanan dimulai, langsung tawarkan pengiriman link.
-    var promptedId by remember { mutableStateOf<String?>(null) }
-    val liveId = LiveShare.id
-    LaunchedEffect(liveId, riding) {
-        if (riding && liveId != null && liveId != promptedId) {
-            promptedId = liveId
-            LiveShare.shareLink(context)
-        }
-    }
-
     // Cuaca: minta izin lokasi, lalu muat dan perbarui tiap 10 menit.
     var permissionTick by remember { mutableIntStateOf(0) }
     val weatherPermission = rememberLauncherForActivityResult(
@@ -264,25 +254,6 @@ fun Dashboard(onHistory: () -> Unit, onPlaces: () -> Unit) {
         }
 
         Spacer(Modifier.height(12.dp))
-
-        if (LiveShare.configured) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Live tracking", color = Color.White, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = LiveShare.enabled,
-                    onCheckedChange = { LiveShare.enabled = it },
-                    enabled = !riding
-                )
-            }
-            if (riding && LiveShare.id != null) {
-                TextButton(onClick = { LiveShare.shareLink(context) }) {
-                    Text("KIRIM LINK LIVE", color = orange)
-                }
-            }
-        }
 
         TextButton(onClick = onHistory) {
             Text("RIWAYAT", color = orange)
