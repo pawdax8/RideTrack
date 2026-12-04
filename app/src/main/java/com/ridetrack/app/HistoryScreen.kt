@@ -121,6 +121,8 @@ fun RideDetail(ride: Ride, onBack: () -> Unit, onDelete: () -> Unit) {
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    var animating by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -136,6 +138,7 @@ fun RideDetail(ride: Ride, onBack: () -> Unit, onDelete: () -> Unit) {
         ) {
             TextButton(onClick = onBack) { Text("← KEMBALI") }
             Row {
+                TextButton(onClick = { animating = true }) { Text("ANIMASI", color = Color(0xFFFF6B00)) }
                 TextButton(onClick = { picking = true }) { Text("BAGIKAN", color = Color(0xFFFF6B00)) }
                 TextButton(onClick = { confirm = true }) { Text("HAPUS", color = Color(0xFFFF5252)) }
             }
@@ -170,6 +173,51 @@ fun RideDetail(ride: Ride, onBack: () -> Unit, onDelete: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+        )
+    }
+
+    if (animating) {
+        AlertDialog(
+            onDismissRequest = { if (!exporting) animating = false },
+            title = { Text("Animasi rute") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    RouteMotionPreview(
+                        ride,
+                        Modifier
+                            .height(380.dp)
+                            .background(Color(0xFF101010), RoundedCornerShape(8.dp))
+                    )
+                    if (exporting) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Membuat video...", fontSize = 13.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !exporting,
+                    onClick = {
+                        exporting = true
+                        scope.launch {
+                            val ok = MotionExport.share(context, ride)
+                            exporting = false
+                            if (ok) {
+                                animating = false
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Gagal membuat video (butuh Android 10 atau lebih baru)",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }
+                ) { Text("BAGIKAN VIDEO") }
+            },
+            dismissButton = {
+                TextButton(enabled = !exporting, onClick = { animating = false }) { Text("TUTUP") }
+            }
         )
     }
 
