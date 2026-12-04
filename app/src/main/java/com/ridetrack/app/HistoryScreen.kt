@@ -123,6 +123,8 @@ fun RideDetail(ride: Ride, onBack: () -> Unit, onDelete: () -> Unit) {
     var picking by remember { mutableStateOf(false) }
     var animating by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
+    var motionStyle by remember { mutableStateOf(MotionStyle.WIDE_GRAFIK) }
+    var transparent by remember { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -184,13 +186,47 @@ fun RideDetail(ride: Ride, onBack: () -> Unit, onDelete: () -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     RouteMotionPreview(
                         ride,
-                        Modifier
-                            .height(380.dp)
-                            .background(Color(0xFF101010), RoundedCornerShape(8.dp))
+                        motionStyle,
+                        transparent,
+                        Modifier.fillMaxWidth()
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        MotionStyle.values().forEach { option ->
+                            TextButton(enabled = !exporting, onClick = { motionStyle = option }) {
+                                Text(
+                                    option.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (option == motionStyle) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (option == motionStyle) Color(0xFFFF6B00) else Color.Gray
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(enabled = !exporting, onClick = { transparent = false }) {
+                            Text(
+                                "MP4 LATAR GELAP",
+                                fontSize = 12.sp,
+                                fontWeight = if (!transparent) FontWeight.Bold else FontWeight.Normal,
+                                color = if (!transparent) Color(0xFFFF6B00) else Color.Gray
+                            )
+                        }
+                        TextButton(enabled = !exporting, onClick = { transparent = true }) {
+                            Text(
+                                "GIF TRANSPARAN",
+                                fontSize = 12.sp,
+                                fontWeight = if (transparent) FontWeight.Bold else FontWeight.Normal,
+                                color = if (transparent) Color(0xFFFF6B00) else Color.Gray
+                            )
+                        }
+                    }
                     if (exporting) {
-                        Spacer(Modifier.height(10.dp))
-                        Text("Membuat video...", fontSize = 13.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(if (transparent) "Membuat GIF..." else "Membuat video...", fontSize = 13.sp)
                     }
                 }
             },
@@ -200,20 +236,20 @@ fun RideDetail(ride: Ride, onBack: () -> Unit, onDelete: () -> Unit) {
                     onClick = {
                         exporting = true
                         scope.launch {
-                            val ok = MotionExport.share(context, ride)
+                            val ok = MotionExport.share(context, ride, motionStyle, transparent)
                             exporting = false
                             if (ok) {
                                 animating = false
                             } else {
                                 Toast.makeText(
                                     context,
-                                    "Gagal membuat video (butuh Android 10 atau lebih baru)",
+                                    "Gagal membuat animasi (butuh Android 10 atau lebih baru)",
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
                         }
                     }
-                ) { Text("BAGIKAN VIDEO") }
+                ) { Text(if (transparent) "BAGIKAN GIF" else "BAGIKAN VIDEO") }
             },
             dismissButton = {
                 TextButton(enabled = !exporting, onClick = { animating = false }) { Text("TUTUP") }

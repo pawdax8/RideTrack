@@ -3,6 +3,7 @@ package com.ridetrack.app
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -15,6 +16,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -22,6 +24,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,7 +35,9 @@ import androidx.compose.ui.graphics.nativeCanvas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -40,13 +45,75 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 
-// Menggambar satu frame animasi rute. Dipakai bersama oleh pratinjau di layar dan ekspor video,
-// jadi apa yang terlihat di pratinjau sama persis dengan videonya.
+// Pilihan template animasi. Tiga template 16:9 dan satu template potret 4:5.
+enum class MotionStyle(val label: String, val width: Int, val height: Int) {
+    WIDE_GRAFIK("16:9 GRAFIK", 1280, 720),
+    WIDE_RINGKAS("16:9 RINGKAS", 1280, 720),
+    WIDE_BESAR("16:9 RUTE BESAR", 1280, 720),
+    PORTRAIT("4:5 GRAFIK", 864, 1080)
+}
+
+// Tata letak satu template. Semua koordinat memakai ukuran asli template (width x height).
+private class MotionLayout(
+    val route: RectF,
+    val headerX: Float,
+    val headerY: Float,
+    val speed: RectF?,
+    val dist: RectF?,
+    // x, y, ukuran angka jarak besar (null bila tidak dipakai)
+    val big: FloatArray?,
+    val statY: Float,
+    // id statistik ke posisi x-nya
+    val stats: List<Pair<String, Float>>
+)
+
+private fun layoutFor(style: MotionStyle, hasTime: Boolean): MotionLayout = when (style) {
+    MotionStyle.PORTRAIT -> if (hasTime) {
+        MotionLayout(
+            RectF(72f, 190f, 792f, 630f), 72f, 100f,
+            RectF(72f, 685f, 792f, 775f), RectF(72f, 828f, 792f, 918f), null,
+            965f, listOf("km" to 72f, "time" to 240f, "avg" to 440f, "max" to 660f)
+        )
+    } else {
+        MotionLayout(
+            RectF(72f, 220f, 792f, 800f), 72f, 100f, null, null, null,
+            965f, listOf("km" to 72f, "time" to 240f, "avg" to 440f, "max" to 660f)
+        )
+    }
+    MotionStyle.WIDE_GRAFIK -> if (hasTime) {
+        MotionLayout(
+            RectF(60f, 150f, 520f, 680f), 60f, 70f,
+            RectF(580f, 205f, 1220f, 315f), RectF(580f, 395f, 1220f, 505f), null,
+            590f, listOf("km" to 580f, "time" to 720f, "avg" to 900f, "max" to 1080f)
+        )
+    } else {
+        MotionLayout(
+            RectF(60f, 150f, 1220f, 540f), 60f, 70f, null, null, null,
+            600f, listOf("km" to 60f, "time" to 330f, "avg" to 600f, "max" to 900f)
+        )
+    }
+    MotionStyle.WIDE_RINGKAS -> MotionLayout(
+        RectF(40f, 60f, 600f, 670f), 650f, 90f,
+        if (hasTime) RectF(650f, 545f, 1240f, 655f) else null, null,
+        floatArrayOf(650f, 300f, 150f),
+        400f, listOf("time" to 650f, "avg" to 850f, "max" to 1040f)
+    )
+    MotionStyle.WIDE_BESAR -> MotionLayout(
+        RectF(60f, 150f, 1220f, 540f), 60f, 70f, null, null, null,
+        590f, listOf("km" to 60f, "time" to 300f, "avg" to 540f, "max" to 800f, "up" to 1040f)
+    )
+}
+
+// Menggambar satu frame animasi rute. Dipakai bersama oleh pratinjau di layar, video MP4, dan GIF,
+// jadi apa yang terlihat di pratinjau sama persis dengan hasilnya.
 // t = 0..1 adalah posisi waktu di seluruh klip (rute digambar di awal, sisanya jeda di akhir).
-class RouteMotion(private val ride: Ride) {
+// transparent = true: tanpa latar (dipakai untuk GIF), teks diberi bayangan tipis agar terbaca di atas foto.
+class RouteMotion(
+    private val ride: Ride,
+    private val style: MotionStyle = MotionStyle.WIDE_GRAFIK,
+    private val transparent: Boolean = false
+) {
     companion object {
-        const val WIDTH = 864
-        const val HEIGHT = 1080
         const val FPS = 30
         const val TOTAL_MS = 7500
         // Bagian klip yang dipakai untuk menggambar rute; sisanya menahan gambar akhir.
@@ -65,9 +132,8 @@ class RouteMotion(private val ride: Ride) {
     private val hasTime = pts.size >= 3 && pts.first().time > 0 &&
         pts.last().time - pts.first().time >= 10_000
 
-    private val area = if (hasTime) RectF(72f, 190f, 792f, 630f) else RectF(72f, 220f, 792f, 800f)
-    private val speedRect = RectF(72f, 685f, 792f, 775f)
-    private val distRect = RectF(72f, 828f, 792f, 918f)
+    private val layout = layoutFor(style, hasTime)
+    private val area = layout.route
 
     // Per sampel waktu (0..1): posisi di sepanjang rute, dan kecepatan (km/j).
     private val frac = FloatArray(SAMPLES) { it / (SAMPLES - 1f) }
@@ -184,6 +250,8 @@ class RouteMotion(private val ride: Ride) {
         textPaint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         textPaint.textSize = size
         textPaint.letterSpacing = spacing
+        if (transparent) textPaint.setShadowLayer(8f, 0f, 3f, Color.argb(170, 0, 0, 0))
+        else textPaint.clearShadowLayer()
         canvas.drawText(s, x, y, textPaint)
         return textPaint.measureText(s)
     }
@@ -219,7 +287,8 @@ class RouteMotion(private val ride: Ride) {
 
         graphLine.rewind()
         for (k in 0 until SAMPLES) {
-            if (k == 0) graphLine.moveTo(gx(0f), gy(values[0])) else graphLine.lineTo(gx(k.toFloat()), gy(values[k]))
+            if (k == 0) graphLine.moveTo(gx(0f), gy(values[0]))
+            else graphLine.lineTo(gx(k.toFloat()), gy(values[k]))
         }
         linePaint.color = Color.argb(55, 255, 255, 255)
         linePaint.strokeWidth = 4f
@@ -252,20 +321,19 @@ class RouteMotion(private val ride: Ride) {
         canvas.drawCircle(endX, endY, 7f, dotPaint)
     }
 
-    // t = 0..1 adalah posisi waktu di seluruh klip.
     fun draw(canvas: Canvas, t: Float) {
         // f = kemajuan waktu perjalanan; pf = seberapa jauh posisi sudah di rute.
         val f = (t / DRAW_PORTION).coerceIn(0f, 1f)
         val pf = sample(frac, f)
-        canvas.drawColor(BACKGROUND)
+        if (!transparent) canvas.drawColor(BACKGROUND)
 
         val date = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("id", "ID"))
             .format(Date(ride.startedAt))
-        text(canvas, "RIDETRACK", 72f, 100f, 40f, ORANGE, bold = true, spacing = 0.15f)
-        text(canvas, date, 72f, 148f, 30f, SOFT)
+        text(canvas, "RIDETRACK", layout.headerX, layout.headerY, 40f, ORANGE, bold = true, spacing = 0.15f)
+        text(canvas, date, layout.headerX, layout.headerY + 48f, 30f, SOFT)
 
         if (length > 0f) {
-            linePaint.color = Color.argb(45, 255, 255, 255)
+            linePaint.color = Color.argb(if (transparent) 70 else 45, 255, 255, 255)
             linePaint.strokeWidth = 10f
             canvas.drawPath(fullPath, linePaint)
 
@@ -295,28 +363,43 @@ class RouteMotion(private val ride: Ride) {
 
         val km = ride.distance / 1000f * pf
         if (hasTime && speedMax > 0f) {
-            graph(
-                canvas, speedRect, speed, speedMax, f, ORANGE,
-                "KECEPATAN (KM/J)", formatNumber(sample(speed, f))
-            )
-            val distances = FloatArray(SAMPLES) { frac[it] * ride.distance / 1000f }
-            graph(
-                canvas, distRect, distances, ride.distance / 1000f, f, YELLOW,
-                "JARAK (KM)", formatNumber(km, 2)
-            )
+            layout.speed?.let {
+                graph(canvas, it, speed, speedMax, f, ORANGE, "KECEPATAN (KM/J)", formatNumber(sample(speed, f)))
+            }
+            layout.dist?.let {
+                val distances = FloatArray(SAMPLES) { k -> frac[k] * ride.distance / 1000f }
+                graph(canvas, it, distances, ride.distance / 1000f, f, YELLOW, "JARAK (KM)", formatNumber(km, 2))
+            }
         }
 
-        stat(canvas, 72f, 965f, "JARAK (KM)", formatNumber(km, 2))
-        stat(canvas, 240f, 965f, "WAKTU", formatDuration((ride.seconds * f).toLong()))
-        stat(canvas, 440f, 965f, "RATA-RATA KM/J", formatNumber(ride.avgSpeed))
-        stat(canvas, 660f, 965f, "TERCEPAT KM/J", formatNumber(ride.maxSpeed))
+        layout.big?.let { b ->
+            text(canvas, "JARAK", b[0], b[1] - b[2] * 0.95f, 26f, SOFT, spacing = 0.1f)
+            val w = text(canvas, formatNumber(km, 2), b[0], b[1], b[2], Color.WHITE, bold = true)
+            text(canvas, "km", b[0] + w + 14f, b[1], b[2] * 0.38f, ORANGE, bold = true)
+        }
+
+        layout.stats.forEach { (id, x) ->
+            when (id) {
+                "km" -> stat(canvas, x, layout.statY, "JARAK (KM)", formatNumber(km, 2))
+                "time" -> stat(canvas, x, layout.statY, "WAKTU", formatDuration((ride.seconds * f).toLong()))
+                "avg" -> stat(canvas, x, layout.statY, "RATA-RATA KM/J", formatNumber(ride.avgSpeed))
+                "max" -> stat(canvas, x, layout.statY, "TERCEPAT KM/J", formatNumber(ride.maxSpeed))
+                "up" -> stat(canvas, x, layout.statY, "NAIK (M)", formatNumber(ride.elevationGain * pf, 0))
+            }
+        }
     }
 }
 
-// Pratinjau animasi yang berulang terus di layar.
+// Pratinjau animasi yang berulang terus di layar. Bila transparan, latarnya diberi warna abu-abu biru
+// (seperti pratinjau kartu bagikan) supaya terlihat bahwa latar animasinya kosong.
 @Composable
-fun RouteMotionPreview(ride: Ride, modifier: Modifier = Modifier) {
-    val motion = remember(ride) { RouteMotion(ride) }
+fun RouteMotionPreview(
+    ride: Ride,
+    style: MotionStyle,
+    transparent: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val motion = remember(ride, style, transparent) { RouteMotion(ride, style, transparent) }
     val time = remember(ride) { Animatable(0f) }
     LaunchedEffect(motion) {
         while (true) {
@@ -325,12 +408,18 @@ fun RouteMotionPreview(ride: Ride, modifier: Modifier = Modifier) {
             delay(800)
         }
     }
-    Canvas(modifier.aspectRatio(RouteMotion.WIDTH.toFloat() / RouteMotion.HEIGHT)) {
+    val backdrop = if (transparent) androidx.compose.ui.graphics.Color(0xFF5B6B7B)
+    else androidx.compose.ui.graphics.Color(0xFF101010)
+    Canvas(
+        modifier
+            .aspectRatio(style.width.toFloat() / style.height)
+            .background(backdrop)
+    ) {
         val t = time.value
         drawIntoCanvas { c ->
             val canvas = c.nativeCanvas
             canvas.save()
-            val s = size.width / RouteMotion.WIDTH
+            val s = size.width / style.width
             canvas.scale(s, s)
             motion.draw(canvas, t)
             canvas.restore()
@@ -338,17 +427,33 @@ fun RouteMotionPreview(ride: Ride, modifier: Modifier = Modifier) {
     }
 }
 
-// Mengubah animasi menjadi video MP4, menyimpannya ke galeri (Movies/RideTrack), lalu membuka menu bagikan.
+// Mengubah animasi menjadi file lalu membuka menu bagikan.
+// MP4: latar gelap, disimpan di Movies/RideTrack. GIF: latar transparan, disimpan di Pictures/RideTrack.
 object MotionExport {
-    suspend fun share(context: Context, ride: Ride): Boolean {
+    private const val GIF_FPS = 15
+
+    suspend fun share(context: Context, ride: Ride, style: MotionStyle, transparent: Boolean): Boolean {
         if (Build.VERSION.SDK_INT < 29) return false
 
         val uri = withContext(Dispatchers.IO) {
-            val temp = File(context.cacheDir, "motion_${ride.startedAt}.mp4")
+            val temp = File(context.cacheDir, "motion_${ride.startedAt}.tmp")
             try {
                 runCatching {
-                    encode(ride, temp)
-                    saveToGallery(context, ride, temp)
+                    if (transparent) {
+                        encodeGif(ride, style, temp)
+                        saveToGallery(
+                            context, "RideTrack_${ride.startedAt}_rute.gif", "image/gif",
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            Environment.DIRECTORY_PICTURES + "/RideTrack", temp
+                        )
+                    } else {
+                        encodeMp4(ride, style, temp)
+                        saveToGallery(
+                            context, "RideTrack_${ride.startedAt}_rute.mp4", "video/mp4",
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            Environment.DIRECTORY_MOVIES + "/RideTrack", temp
+                        )
+                    }
                 }.getOrNull()
             } finally {
                 temp.delete()
@@ -356,7 +461,7 @@ object MotionExport {
         } ?: return false
 
         val send = Intent(Intent.ACTION_SEND).apply {
-            type = "video/mp4"
+            type = if (transparent) "image/gif" else "video/mp4"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -366,22 +471,23 @@ object MotionExport {
         return true
     }
 
-    private fun saveToGallery(context: Context, ride: Ride, source: File): android.net.Uri {
+    private fun saveToGallery(
+        context: Context, name: String, mime: String, collection: Uri, folder: String, source: File
+    ): Uri {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "RideTrack_${ride.startedAt}_rute.mp4")
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/RideTrack")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val target = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-            ?: error("Gagal membuat file")
+        val target = resolver.insert(collection, values) ?: error("Gagal membuat file")
         try {
             resolver.openOutputStream(target)!!.use { out ->
                 source.inputStream().use { it.copyTo(out) }
             }
             values.clear()
-            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(target, values, null, null)
         } catch (e: Exception) {
             resolver.delete(target, null, null)
@@ -390,10 +496,12 @@ object MotionExport {
         return target
     }
 
-    private fun encode(ride: Ride, output: File) {
-        val motion = RouteMotion(ride)
+    // ---------- MP4 ----------
+
+    private fun encodeMp4(ride: Ride, style: MotionStyle, output: File) {
+        val motion = RouteMotion(ride, style, transparent = false)
         val format = MediaFormat.createVideoFormat(
-            MediaFormat.MIMETYPE_VIDEO_AVC, RouteMotion.WIDTH, RouteMotion.HEIGHT
+            MediaFormat.MIMETYPE_VIDEO_AVC, style.width, style.height
         ).apply {
             setInteger(
                 MediaFormat.KEY_COLOR_FORMAT,
@@ -465,6 +573,164 @@ object MotionExport {
             codec.release()
             if (muxerStarted) runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
+        }
+    }
+
+    // ---------- GIF transparan ----------
+
+    private fun encodeGif(ride: Ride, style: MotionStyle, output: File) {
+        // GIF digambar setengah ukuran template agar file tidak terlalu besar.
+        val scale = 0.5f
+        val w = (style.width * scale).toInt()
+        val h = (style.height * scale).toInt()
+        val motion = RouteMotion(ride, style, transparent = true)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val pixels = IntArray(w * h)
+        val indices = ByteArray(w * h)
+        val frames = RouteMotion.TOTAL_MS * GIF_FPS / 1000
+
+        output.outputStream().buffered().use { out ->
+            val gif = GifWriter(out, w, h, 7)
+            gif.start()
+            for (frame in 0 until frames) {
+                bitmap.eraseColor(0)
+                canvas.save()
+                canvas.scale(scale, scale)
+                motion.draw(canvas, frame / (frames - 1f))
+                canvas.restore()
+                bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+                for (i in pixels.indices) indices[i] = quantize(pixels[i])
+                gif.frame(indices)
+            }
+            gif.finish()
+        }
+        bitmap.recycle()
+    }
+
+    // Palet tetap 6x6x6 = 216 warna. Indeks 255 = transparan (piksel yang setengah transparan ke bawah).
+    private fun quantize(pixel: Int): Byte {
+        if ((pixel ushr 24) < 128) return 255.toByte()
+        val r = (((pixel shr 16) and 255) * 5 + 127) / 255
+        val g = (((pixel shr 8) and 255) * 5 + 127) / 255
+        val b = ((pixel and 255) * 5 + 127) / 255
+        return (r * 36 + g * 6 + b).toByte()
+    }
+
+    private class GifWriter(
+        private val out: OutputStream,
+        private val w: Int,
+        private val h: Int,
+        private val delay: Int
+    ) {
+        private val keys = IntArray(8192)
+        private val values = IntArray(8192)
+
+        private fun short(v: Int) {
+            out.write(v and 255)
+            out.write((v shr 8) and 255)
+        }
+
+        fun start() {
+            out.write("GIF89a".toByteArray())
+            short(w)
+            short(h)
+            out.write(0xF7)
+            out.write(0)
+            out.write(0)
+            for (i in 0 until 256) {
+                if (i < 216) {
+                    out.write((i / 36) * 51)
+                    out.write((i / 6 % 6) * 51)
+                    out.write((i % 6) * 51)
+                } else {
+                    out.write(0); out.write(0); out.write(0)
+                }
+            }
+            // Ulang terus-menerus
+            out.write(byteArrayOf(0x21, 0xFF.toByte(), 0x0B))
+            out.write("NETSCAPE2.0".toByteArray())
+            out.write(byteArrayOf(3, 1, 0, 0, 0))
+        }
+
+        fun frame(indices: ByteArray) {
+            // Kontrol frame: hapus ke transparan sebelum frame berikutnya, indeks 255 = transparan.
+            out.write(byteArrayOf(0x21, 0xF9.toByte(), 4, 0x09, (delay and 255).toByte(), (delay shr 8).toByte(), 255.toByte(), 0))
+            out.write(0x2C)
+            short(0); short(0); short(w); short(h)
+            out.write(0)
+            out.write(8)
+            val data = lzw(indices)
+            var pos = 0
+            while (pos < data.size) {
+                val n = min(255, data.size - pos)
+                out.write(n)
+                out.write(data, pos, n)
+                pos += n
+            }
+            out.write(0)
+        }
+
+        fun finish() {
+            out.write(0x3B)
+        }
+
+        private fun lzw(data: ByteArray): ByteArray {
+            val bytes = ByteArrayOutputStream(data.size / 4 + 16)
+            var cur = 0
+            var bits = 0
+            var codeSize = 9
+            var next = 258
+
+            fun emit(code: Int) {
+                cur = cur or (code shl bits)
+                bits += codeSize
+                while (bits >= 8) {
+                    bytes.write(cur and 255)
+                    cur = cur ushr 8
+                    bits -= 8
+                }
+            }
+
+            keys.fill(-1)
+            emit(256)
+            var prefix = data[0].toInt() and 255
+            for (i in 1 until data.size) {
+                val c = data[i].toInt() and 255
+                val key = (prefix shl 8) or c
+                var slot = (key * -1640531535) ushr 19
+                var found = -1
+                while (true) {
+                    val k = keys[slot]
+                    if (k == -1) break
+                    if (k == key) {
+                        found = values[slot]
+                        break
+                    }
+                    slot = (slot + 1) and 8191
+                }
+                if (found >= 0) {
+                    prefix = found
+                } else {
+                    emit(prefix)
+                    if (next > (1 shl codeSize) - 1 && codeSize < 12) codeSize++
+                    if (next < 4096) {
+                        keys[slot] = key
+                        values[slot] = next++
+                    } else {
+                        emit(256)
+                        keys.fill(-1)
+                        next = 258
+                        codeSize = 9
+                    }
+                    prefix = c
+                }
+            }
+            emit(prefix)
+            if (next > (1 shl codeSize) - 1 && codeSize < 12) codeSize++
+            emit(257)
+            if (bits > 0) bytes.write(cur and 255)
+            return bytes.toByteArray()
         }
     }
 }
