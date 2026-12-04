@@ -1,331 +1,508 @@
 package com.ridetrack.app
 
-import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.PathMeasure
-import android.graphics.RectF
-import android.graphics.Typeface
-import android.media.MediaCodec
-import android.media.MediaCodecInfo
-import android.media.MediaFormat
-import android.media.MediaMuxer
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
+import android.graphics.Point
+import android.location.Location
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONArray
+import org.json.JSONObject
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Overlay
+import org.osmdroid.views.overlay.Polyline
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-// Menggambar satu frame animasi rute. Dipakai bersama oleh pratinjau di layar dan ekspor video,
-// jadi apa yang terlihat di pratinjau sama persis dengan videonya.
-// t = 0..1 adalah posisi waktu di seluruh klip (rute digambar di awal, sisanya jeda di akhir).
-class RouteMotion(private val ride: Ride) {
-    companion object {
-        const val WIDTH = 864
-        const val HEIGHT = 1080
-        const val FPS = 30
-        const val TOTAL_MS = 7500
-        // Bagian klip yang dipakai untuk menggambar rute; sisanya menahan gambar akhir.
-        private const val DRAW_PORTION = 0.8f
-
-        private val ORANGE = Color.rgb(255, 107, 0)
-        private val SOFT = Color.argb(215, 255, 255, 255)
-        private val BACKGROUND = Color.rgb(16, 16, 16)
-    }
-
-    private val area = RectF(72f, 220f, 792f, 740f)
-    private val fullPath = Path()
-    private val measure: PathMeasure
-    private val length: Float
-    private val segment = Path()
-    private val pos = FloatArray(2)
-    private val startPos = FloatArray(2)
-
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    init {
-        buildPath()
-        measure = PathMeasure(fullPath, false)
-        length = measure.length
-        if (length > 0f) measure.getPosTan(0f, startPos, null)
-    }
-
-    private fun buildPath() {
-        val points = ride.points
-        if (points.size < 2) return
-        val step = max(1, points.size / 1500)
-        val pts = points.filterIndexed { i, _ -> i % step == 0 || i == points.lastIndex }
-
-        val minLat = pts.minOf { it.lat }
-        val maxLat = pts.maxOf { it.lat }
-        val minLon = pts.minOf { it.lon }
-        val maxLon = pts.maxOf { it.lon }
-        val lonScale = cos(Math.toRadians((minLat + maxLat) / 2))
-        val w = (maxLon - minLon) * lonScale
-        val h = maxLat - minLat
-        val scale = min(area.width() / max(w, 1e-9), area.height() / max(h, 1e-9))
-        val originX = area.left + (area.width() - w * scale) / 2
-        val originY = area.top + (area.height() - h * scale) / 2
-
-        pts.forEachIndexed { i, p ->
-            val x = (originX + (p.lon - minLon) * lonScale * scale).toFloat()
-            val y = (originY + (maxLat - p.lat) * scale).toFloat()
-            if (i == 0) fullPath.moveTo(x, y) else fullPath.lineTo(x, y)
-        }
-    }
-
-    private fun text(
-        canvas: Canvas, s: String, x: Float, y: Float, size: Float, color: Int,
-        bold: Boolean = false, spacing: Float = 0f
-    ): Float {
-        textPaint.color = color
-        textPaint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        textPaint.textSize = size
-        textPaint.letterSpacing = spacing
-        canvas.drawText(s, x, y, textPaint)
-        return textPaint.measureText(s)
-    }
-
-    private fun stat(canvas: Canvas, x: Float, y: Float, name: String, value: String) {
-        text(canvas, name, x, y, 24f, SOFT, spacing = 0.08f)
-        text(canvas, value, x, y + 56f, 46f, Color.WHITE, bold = true)
-    }
-
-    fun draw(canvas: Canvas, t: Float) {
-        val progress = (t / DRAW_PORTION).coerceIn(0f, 1f)
-        canvas.drawColor(BACKGROUND)
-
-        val date = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("id", "ID"))
-            .format(Date(ride.startedAt))
-        text(canvas, "RIDETRACK", 72f, 100f, 40f, ORANGE, bold = true, spacing = 0.15f)
-        text(canvas, date, 72f, 148f, 30f, SOFT)
-
-        if (length > 0f) {
-            // Jejak tipis sebagai "bayangan" rute penuh.
-            linePaint.color = Color.argb(45, 255, 255, 255)
-            linePaint.strokeWidth = 10f
-            canvas.drawPath(fullPath, linePaint)
-
-            val drawn = length * progress
-            segment.rewind()
-            measure.getSegment(0f, drawn, segment, true)
-            linePaint.color = Color.argb(110, 0, 0, 0)
-            linePaint.strokeWidth = 24f
-            canvas.drawPath(segment, linePaint)
-            linePaint.color = ORANGE
-            linePaint.strokeWidth = 12f
-            canvas.drawPath(segment, linePaint)
-
-            // Titik awal
-            dotPaint.color = Color.WHITE
-            canvas.drawCircle(startPos[0], startPos[1], 20f, dotPaint)
-            dotPaint.color = Color.rgb(76, 175, 80)
-            canvas.drawCircle(startPos[0], startPos[1], 14f, dotPaint)
-
-            // Kepala yang bergerak (merah saat sudah sampai)
-            measure.getPosTan(drawn, pos, null)
-            dotPaint.color = Color.argb(70, 255, 107, 0)
-            canvas.drawCircle(pos[0], pos[1], 38f, dotPaint)
-            dotPaint.color = Color.WHITE
-            canvas.drawCircle(pos[0], pos[1], 20f, dotPaint)
-            dotPaint.color = if (progress >= 1f) Color.rgb(244, 67, 54) else ORANGE
-            canvas.drawCircle(pos[0], pos[1], 14f, dotPaint)
-        }
-
-        // Angka ikut naik mengikuti rute.
-        text(canvas, "JARAK", 72f, 800f, 26f, SOFT, spacing = 0.1f)
-        val km = formatNumber(ride.distance / 1000f * progress, 2)
-        val w = text(canvas, km, 72f, 910f, 110f, Color.WHITE, bold = true)
-        text(canvas, "km", 72f + w + 14f, 910f, 44f, ORANGE, bold = true)
-
-        val moving = if (ride.movingSeconds > 0) ride.movingSeconds else ride.seconds
-        stat(canvas, 72f, 975f, "WAKTU GERAK", formatDuration((moving * progress).toLong()))
-        stat(canvas, 380f, 975f, "RATA-RATA KM/J", formatNumber(ride.avgSpeed))
-        stat(canvas, 650f, 975f, "NAIK (M)", formatNumber(ride.elevationGain * progress, 0))
-    }
+// Rute buatan sendiri: titik-titik yang kamu ketuk di peta, disimpan di HP.
+data class PlannedRoute(
+    val id: Long = 0L,
+    val name: String,
+    val points: List<RoutePoint>
+) {
+    // Jarak dihitung lurus antar titik, jadi makin rapat titiknya makin akurat.
+    val distance: Float get() = routeLength(points)
 }
 
-// Pratinjau animasi yang berulang terus di layar.
-@Composable
-fun RouteMotionPreview(ride: Ride, modifier: Modifier = Modifier) {
-    val motion = remember(ride) { RouteMotion(ride) }
-    val time = remember(ride) { Animatable(0f) }
-    LaunchedEffect(motion) {
-        while (true) {
-            time.snapTo(0f)
-            time.animateTo(1f, tween(RouteMotion.TOTAL_MS, easing = LinearEasing))
-            delay(800)
-        }
-    }
-    Canvas(modifier.aspectRatio(RouteMotion.WIDTH.toFloat() / RouteMotion.HEIGHT)) {
-        val t = time.value
-        drawIntoCanvas { c ->
-            val canvas = c.nativeCanvas
-            canvas.save()
-            val s = size.width / RouteMotion.WIDTH
-            canvas.scale(s, s)
-            motion.draw(canvas, t)
-            canvas.restore()
-        }
-    }
-}
-
-// Mengubah animasi menjadi video MP4, menyimpannya ke galeri (Movies/RideTrack), lalu membuka menu bagikan.
-object MotionExport {
-    suspend fun share(context: Context, ride: Ride): Boolean {
-        if (Build.VERSION.SDK_INT < 29) return false
-
-        val uri = withContext(Dispatchers.IO) {
-            val temp = File(context.cacheDir, "motion_${ride.startedAt}.mp4")
-            try {
-                runCatching {
-                    encode(ride, temp)
-                    saveToGallery(context, ride, temp)
-                }.getOrNull()
-            } finally {
-                temp.delete()
-            }
-        } ?: return false
-
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "video/mp4"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(
-            Intent.createChooser(send, "Bagikan animasi rute").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+fun routeLength(points: List<RoutePoint>): Float {
+    var total = 0f
+    val result = FloatArray(1)
+    for (i in 1 until points.size) {
+        Location.distanceBetween(
+            points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon, result
         )
-        return true
+        total += result[0]
     }
+    return total
+}
 
-    private fun saveToGallery(context: Context, ride: Ride, source: File): android.net.Uri {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "RideTrack_${ride.startedAt}_rute.mp4")
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/RideTrack")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
-        }
-        val target = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-            ?: error("Gagal membuat file")
-        try {
-            resolver.openOutputStream(target)!!.use { out ->
-                source.inputStream().use { it.copyTo(out) }
-            }
-            values.clear()
-            values.put(MediaStore.Video.Media.IS_PENDING, 0)
-            resolver.update(target, values, null, null)
-        } catch (e: Exception) {
-            resolver.delete(target, null, null)
-            throw e
-        }
-        return target
+// Jarak terdekat (meter) dari satu posisi ke garis rute. null bila rute kosong.
+fun distanceToRoute(lat: Double, lon: Double, plan: List<RoutePoint>): Float? {
+    if (plan.isEmpty()) return null
+    val metersPerLat = 111_320.0
+    val metersPerLon = 111_320.0 * cos(Math.toRadians(lat))
+    // Posisi dijadikan titik asal (0, 0), semua titik rute diubah ke meter.
+    fun x(p: RoutePoint) = (p.lon - lon) * metersPerLon
+    fun y(p: RoutePoint) = (p.lat - lat) * metersPerLat
+
+    if (plan.size == 1) return hypot(x(plan[0]), y(plan[0])).toFloat()
+
+    var best = Double.MAX_VALUE
+    for (i in 1 until plan.size) {
+        val ax = x(plan[i - 1])
+        val ay = y(plan[i - 1])
+        val dx = x(plan[i]) - ax
+        val dy = y(plan[i]) - ay
+        val lengthSquared = dx * dx + dy * dy
+        val t = if (lengthSquared == 0.0) 0.0 else ((-ax * dx - ay * dy) / lengthSquared).coerceIn(0.0, 1.0)
+        best = min(best, hypot(ax + t * dx, ay + t * dy))
     }
+    return best.toFloat()
+}
 
-    private fun encode(ride: Ride, output: File) {
-        val motion = RouteMotion(ride)
-        val format = MediaFormat.createVideoFormat(
-            MediaFormat.MIMETYPE_VIDEO_AVC, RouteMotion.WIDTH, RouteMotion.HEIGHT
-        ).apply {
-            setInteger(
-                MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+object RouteLibrary {
+    private fun file(context: Context) = File(context.filesDir, "routes.json")
+
+    fun list(context: Context): List<PlannedRoute> = runCatching {
+        val array = JSONArray(file(context).readText())
+        List(array.length()) {
+            val item = array.getJSONObject(it)
+            val points = item.getJSONArray("points")
+            PlannedRoute(
+                id = item.getLong("id"),
+                name = item.getString("name"),
+                points = List(points.length()) { index ->
+                    val point = points.getJSONArray(index)
+                    RoutePoint(point.getDouble(0), point.getDouble(1))
+                }
             )
-            setInteger(MediaFormat.KEY_BIT_RATE, 6_000_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, RouteMotion.FPS)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
+    }.getOrDefault(emptyList())
 
-        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        var muxer: MediaMuxer? = null
-        var muxerStarted = false
-        try {
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val surface = codec.createInputSurface()
-            codec.start()
-            val mux = MediaMuxer(output.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            muxer = mux
+    // Menyimpan rute baru (id = 0) atau memperbarui yang sudah ada.
+    fun save(context: Context, route: PlannedRoute): PlannedRoute {
+        val saved = if (route.id == 0L) route.copy(id = System.currentTimeMillis()) else route
+        val current = list(context)
+        val updated = if (current.any { it.id == saved.id }) {
+            current.map { if (it.id == saved.id) saved else it }
+        } else {
+            current + saved
+        }
+        write(context, updated)
+        return saved
+    }
 
-            val info = MediaCodec.BufferInfo()
-            var track = -1
-            var written = 0L
+    fun delete(context: Context, id: Long) {
+        write(context, list(context).filter { it.id != id })
+    }
 
-            // Mengosongkan keluaran encoder. Jam video dibuat sendiri (30 fps tetap),
-            // bukan dari waktu nyata saat encode berjalan.
-            fun drain(end: Boolean) {
-                if (end) codec.signalEndOfInputStream()
-                while (true) {
-                    val index = codec.dequeueOutputBuffer(info, 10_000)
-                    when {
-                        index == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!end) return
-                        index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            track = mux.addTrack(codec.outputFormat)
-                            mux.start()
-                            muxerStarted = true
+    private fun write(context: Context, routes: List<PlannedRoute>) {
+        val array = JSONArray()
+        routes.forEach { route ->
+            val points = JSONArray()
+            route.points.forEach { points.put(JSONArray().put(it.lat).put(it.lon)) }
+            array.put(
+                JSONObject()
+                    .put("id", route.id)
+                    .put("name", route.name)
+                    .put("points", points)
+            )
+        }
+        // Tulis ke file sementara dulu agar data tidak rusak bila aplikasi terhenti.
+        val target = file(context)
+        val temp = File(target.path + ".tmp")
+        runCatching {
+            temp.writeText(array.toString())
+            temp.renameTo(target)
+        }
+    }
+}
+
+// Rute yang dipilih untuk diikuti saat gowes.
+object ActiveRoute {
+    var selected by mutableStateOf<PlannedRoute?>(null)
+
+    private fun file(context: Context) = File(context.filesDir, "active_route.txt")
+
+    fun restore(context: Context) {
+        runCatching {
+            val id = file(context).readText().trim().toLong()
+            selected = RouteLibrary.list(context).firstOrNull { it.id == id }
+        }
+    }
+
+    fun select(context: Context, route: PlannedRoute?) {
+        selected = route
+        runCatching {
+            if (route == null) file(context).delete() else file(context).writeText(route.id.toString())
+        }
+    }
+}
+
+// Titik rute di atas peta: hijau = awal, merah = akhir, oranye = titik tengah.
+private class DotsOverlay : Overlay() {
+    var points: List<GeoPoint> = emptyList()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pixel = Point()
+
+    override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
+        if (shadow || points.isEmpty()) return
+        val projection = mapView.projection
+        points.forEachIndexed { index, geo ->
+            projection.toPixels(geo, pixel)
+            val x = pixel.x.toFloat()
+            val y = pixel.y.toFloat()
+            val isStart = index == 0
+            val isEnd = index == points.lastIndex && points.size > 1
+            val radius = if (isStart || isEnd) 16f else 9f
+
+            paint.color = android.graphics.Color.WHITE
+            canvas.drawCircle(x, y, radius + 4f, paint)
+            paint.color = when {
+                isStart -> android.graphics.Color.rgb(76, 175, 80)
+                isEnd -> android.graphics.Color.rgb(244, 67, 54)
+                else -> android.graphics.Color.rgb(255, 107, 0)
+            }
+            canvas.drawCircle(x, y, radius, paint)
+        }
+    }
+}
+
+@Composable
+fun RoutesScreen(onClose: () -> Unit) {
+    val context = LocalContext.current
+    val orange = Color(0xFFFF6B00)
+
+    var routes by remember { mutableStateOf(RouteLibrary.list(context)) }
+    var creating by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<PlannedRoute?>(null) }
+    var deleting by remember { mutableStateOf<PlannedRoute?>(null) }
+
+    if (creating || editing != null) {
+        RouteEditor(
+            initial = editing,
+            onClose = {
+                creating = false
+                editing = null
+            },
+            onSaved = { route ->
+                val saved = RouteLibrary.save(context, route)
+                routes = RouteLibrary.list(context)
+                // Bila rute yang sedang dipakai diubah, perbarui juga pilihannya.
+                if (ActiveRoute.selected?.id == saved.id) ActiveRoute.select(context, saved)
+                creating = false
+                editing = null
+            }
+        )
+        return
+    }
+
+    BackHandler(onBack = onClose)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF101010))
+            .systemBarsPadding()
+            .padding(20.dp)
+    ) {
+        TextButton(onClick = onClose) { Text("← KEMBALI") }
+        Text("RUTE SAYA", color = orange, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+
+        Button(
+            onClick = { creating = true },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = orange)
+        ) {
+            Text("+ BUAT RUTE BARU", fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Pilih satu rute dengan tombol PAKAI. Rutenya akan tampil di peta saat kamu gowes, " +
+                "lengkap dengan peringatan bila keluar jalur.",
+            color = Color.Gray,
+            fontSize = 12.sp
+        )
+        Spacer(Modifier.height(12.dp))
+
+        if (routes.isEmpty()) {
+            Text("Belum ada rute. Tap tombol di atas untuk membuat rute pertamamu.", color = Color.Gray)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(routes) { route ->
+                    val active = ActiveRoute.selected?.id == route.id
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp))
+                            .padding(start = 16.dp, top = 12.dp, bottom = 4.dp, end = 8.dp)
+                    ) {
+                        Text(route.name, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(
+                            formatNumber(route.distance / 1000f, 2) + " km  •  " +
+                                route.points.size + " titik",
+                            color = orange,
+                            fontSize = 13.sp
+                        )
+                        if (active) {
+                            Text("✓ Dipakai untuk perjalanan", color = Color(0xFF81C784), fontSize = 12.sp)
                         }
-                        index >= 0 -> {
-                            val buffer = codec.getOutputBuffer(index)!!
-                            if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
-                            if (info.size > 0 && muxerStarted) {
-                                info.presentationTimeUs = written * 1_000_000L / RouteMotion.FPS
-                                written++
-                                buffer.position(info.offset)
-                                buffer.limit(info.offset + info.size)
-                                mux.writeSampleData(track, buffer, info)
+                        Row {
+                            TextButton(onClick = {
+                                ActiveRoute.select(context, if (active) null else route)
+                            }) {
+                                Text(
+                                    if (active) "LEPAS" else "PAKAI",
+                                    color = orange,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                            codec.releaseOutputBuffer(index, false)
-                            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+                            TextButton(onClick = { editing = route }) {
+                                Text("UBAH", color = Color.Gray)
+                            }
+                            TextButton(onClick = { deleting = route }) {
+                                Text("HAPUS", color = Color(0xFFFF5252))
+                            }
                         }
                     }
                 }
             }
-
-            val frames = RouteMotion.TOTAL_MS * RouteMotion.FPS / 1000
-            for (frame in 0 until frames) {
-                val canvas = surface.lockHardwareCanvas()
-                try {
-                    motion.draw(canvas, frame / (frames - 1f))
-                } finally {
-                    surface.unlockCanvasAndPost(canvas)
-                }
-                drain(false)
-            }
-            drain(true)
-            surface.release()
-        } finally {
-            runCatching { codec.stop() }
-            codec.release()
-            if (muxerStarted) runCatching { muxer?.stop() }
-            runCatching { muxer?.release() }
         }
+    }
+
+    deleting?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Hapus rute?") },
+            text = { Text("\"${target.name}\" akan dihapus permanen.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    RouteLibrary.delete(context, target.id)
+                    if (ActiveRoute.selected?.id == target.id) ActiveRoute.select(context, null)
+                    routes = RouteLibrary.list(context)
+                    deleting = null
+                }) { Text("HAPUS") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text("BATAL") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun RouteEditor(
+    initial: PlannedRoute?,
+    onClose: () -> Unit,
+    onSaved: (PlannedRoute) -> Unit
+) {
+    val context = LocalContext.current
+    val orange = Color(0xFFFF6B00)
+
+    val points = remember {
+        mutableStateListOf<RoutePoint>().apply { initial?.let { addAll(it.points) } }
+    }
+    var naming by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+
+    BackHandler(onBack = onClose)
+
+    val dots = remember { DotsOverlay() }
+    val map = remember {
+        Configuration.getInstance().apply {
+            setUserAgentValue(context.packageName)
+            setOsmdroidBasePath(File(context.cacheDir, "osmdroid"))
+            setOsmdroidTileCache(File(context.cacheDir, "osmdroid/tiles"))
+        }
+        MapView(context).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            setMultiTouchControls(true)
+
+            val here = initial?.points?.firstOrNull()?.let { it.lat to it.lon } ?: weatherLocation(context)
+            if (here != null) {
+                controller.setZoom(15.0)
+                controller.setCenter(GeoPoint(here.first, here.second))
+            } else {
+                controller.setZoom(5.0)
+                controller.setCenter(GeoPoint(-2.5, 118.0))
+            }
+
+            // Ketuk peta = tambah titik rute. Geser dan cubit tetap memindahkan peta.
+            overlays.add(MapEventsOverlay(object : MapEventsReceiver {
+                override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
+                    points.add(RoutePoint(p.latitude, p.longitude))
+                    return true
+                }
+
+                override fun longPressHelper(p: GeoPoint): Boolean = false
+            }))
+        }
+    }
+    val line = remember {
+        Polyline(map).apply {
+            outlinePaint.color = android.graphics.Color.rgb(255, 107, 0)
+            outlinePaint.strokeWidth = 10f
+            map.overlays.add(this)
+            map.overlays.add(dots)
+        }
+    }
+
+    DisposableEffect(map) {
+        map.onResume()
+        onDispose { map.onPause() }
+    }
+
+    // Gambar ulang garis dan titik setiap kali titik bertambah atau berkurang.
+    LaunchedEffect(points.size) {
+        val geo = points.map { GeoPoint(it.lat, it.lon) }
+        line.setPoints(geo)
+        dots.points = geo
+        map.invalidate()
+    }
+
+    // Rute yang diubah langsung diperbesar agar seluruhnya terlihat.
+    LaunchedEffect(Unit) {
+        if (initial != null && initial.points.size >= 2) {
+            map.zoomToBoundingBox(
+                BoundingBox.fromGeoPoints(initial.points.map { GeoPoint(it.lat, it.lon) }),
+                false,
+                80
+            )
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF101010))
+            .systemBarsPadding()
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onClose) { Text("← KEMBALI") }
+            TextButton(enabled = points.size >= 2, onClick = { naming = true }) {
+                Text("SIMPAN", color = if (points.size >= 2) orange else Color.Gray, fontWeight = FontWeight.Bold)
+            }
+        }
+        Text(
+            "Ketuk peta untuk menambah titik rute. Geser dan cubit untuk memindahkan peta. " +
+                "Ketuk lebih rapat di tikungan agar jarak lebih akurat.",
+            color = Color.Gray,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+        )
+
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+        ) {
+            AndroidView(factory = { map }, modifier = Modifier.matchParentSize())
+            Text(
+                text = "© OpenStreetMap",
+                color = Color.White,
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .background(Color(0x99000000))
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+        }
+
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(
+                formatNumber(routeLength(points) / 1000f, 2) + " km  •  " + points.size + " titik",
+                color = orange,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Row {
+                TextButton(onClick = { if (points.isNotEmpty()) points.removeAt(points.lastIndex) }) {
+                    Text("URUNGKAN", color = Color.White)
+                }
+                TextButton(onClick = { points.clear() }) {
+                    Text("HAPUS SEMUA", color = Color(0xFFFF5252))
+                }
+                TextButton(onClick = {
+                    val here = weatherLocation(context)
+                    if (here == null) {
+                        Toast.makeText(context, "Lokasi belum tersedia. Nyalakan GPS dulu.", Toast.LENGTH_LONG).show()
+                    } else {
+                        map.controller.animateTo(GeoPoint(here.first, here.second))
+                    }
+                }) {
+                    Text("LOKASIKU", color = orange)
+                }
+            }
+        }
+    }
+
+    if (naming) {
+        AlertDialog(
+            onDismissRequest = { naming = false },
+            title = { Text("Nama rute") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Contoh: Pagi ke Bukit") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        naming = false
+                        onSaved(
+                            PlannedRoute(
+                                id = initial?.id ?: 0L,
+                                name = name.trim(),
+                                points = points.toList()
+                            )
+                        )
+                    }
+                ) { Text("SIMPAN") }
+            },
+            dismissButton = {
+                TextButton(onClick = { naming = false }) { Text("BATAL") }
+            }
+        )
     }
 }
