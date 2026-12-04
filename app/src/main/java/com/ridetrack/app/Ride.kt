@@ -9,7 +9,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
-data class RoutePoint(val lat: Double, val lon: Double)
+// time = waktu titik direkam (ms). 0 untuk perjalanan lama yang belum menyimpan waktu.
+data class RoutePoint(val lat: Double, val lon: Double, val time: Long = 0L)
 
 data class Ride(
     val startedAt: Long = 0L,
@@ -54,7 +55,7 @@ object RideStore {
 
     private fun write(file: File, ride: Ride) {
         val points = JSONArray()
-        ride.points.forEach { points.put(JSONArray().put(it.lat).put(it.lon)) }
+        ride.points.forEach { points.put(JSONArray().put(it.lat).put(it.lon).put(it.time)) }
         val json = JSONObject()
             .put("startedAt", ride.startedAt)
             .put("seconds", ride.seconds)
@@ -86,7 +87,7 @@ object RideStore {
             maxElevation = json.optDouble("maxElevation", 0.0).toFloat(),
             points = List(array.length()) {
                 val point = array.getJSONArray(it)
-                RoutePoint(point.getDouble(0), point.getDouble(1))
+                RoutePoint(point.getDouble(0), point.getDouble(1), point.optLong(2, 0L))
             }
         )
     }.getOrNull()

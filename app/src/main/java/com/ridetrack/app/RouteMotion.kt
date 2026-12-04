@@ -10,6 +10,7 @@ import android.graphics.Path
 import android.graphics.PathMeasure
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.location.Location
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -50,17 +51,41 @@ class RouteMotion(private val ride: Ride) {
         const val TOTAL_MS = 7500
         // Bagian klip yang dipakai untuk menggambar rute; sisanya menahan gambar akhir.
         private const val DRAW_PORTION = 0.8f
+        private const val SAMPLES = 200
 
         private val ORANGE = Color.rgb(255, 107, 0)
+        private val YELLOW = Color.rgb(255, 214, 0)
         private val SOFT = Color.argb(215, 255, 255, 255)
         private val BACKGROUND = Color.rgb(16, 16, 16)
     }
 
-    private val area = RectF(72f, 220f, 792f, 740f)
+    private val pts = ride.points
+
+    // Grafik hanya ada untuk perjalanan yang menyimpan waktu tiap titik.
+    private val hasTime = pts.size >= 3 && pts.first().time > 0 &&
+        pts.last().time - pts.first().time >= 10_000
+
+    private val area = if (hasTime) RectF(72f, 190f, 792f, 630f) else RectF(72f, 220f, 792f, 800f)
+    private val speedRect = RectF(72f, 685f, 792f, 775f)
+    private val distRect = RectF(72f, 828f, 792f, 918f)
+
+    // Per sampel waktu (0..1): posisi di sepanjang rute, dan kecepatan (km/j).
+    private val frac = FloatArray(SAMPLES) { it / (SAMPLES - 1f) }
+    private val speed = FloatArray(SAMPLES)
+    private var speedMax = 0f
+
     private val fullPath = Path()
-    private val measure: PathMeasure
-    private val length: Float
+
+    init {
+        buildPath()
+        buildSeries()
+    }
+
+    private val measure = PathMeasure(fullPath, false)
+    private val length = measure.length
     private val segment = Path()
+    private val graphLine = Path()
+    private val graphFill = Path()
     private val pos = FloatArray(2)
     private val startPos = FloatArray(2)
 
@@ -70,12 +95,10 @@ class RouteMotion(private val ride: Ride) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     init {
-        buildPath()
-        measure = PathMeasure(fullPath, false)
-        length = measure.length
         if (length > 0f) measure.getPosTan(0f, startPos, null)
     }
 
@@ -83,12 +106,12 @@ class RouteMotion(private val ride: Ride) {
         val points = ride.points
         if (points.size < 2) return
         val step = max(1, points.size / 1500)
-        val pts = points.filterIndexed { i, _ -> i % step == 0 || i == points.lastIndex }
+        val use = points.filterIndexed { i, _ -> i % step == 0 || i == points.lastIndex }
 
-        val minLat = pts.minOf { it.lat }
-        val maxLat = pts.maxOf { it.lat }
-        val minLon = pts.minOf { it.lon }
-        val maxLon = pts.maxOf { it.lon }
+        val minLat = use.minOf { it.lat }
+        val maxLat = use.maxOf { it.lat }
+        val minLon = use.minOf { it.lon }
+        val maxLon = use.maxOf { it.lon }
         val lonScale = cos(Math.toRadians((minLat + maxLat) / 2))
         val w = (maxLon - minLon) * lonScale
         val h = maxLat - minLat
@@ -96,11 +119,61 @@ class RouteMotion(private val ride: Ride) {
         val originX = area.left + (area.width() - w * scale) / 2
         val originY = area.top + (area.height() - h * scale) / 2
 
-        pts.forEachIndexed { i, p ->
+        use.forEachIndexed { i, p ->
             val x = (originX + (p.lon - minLon) * lonScale * scale).toFloat()
             val y = (originY + (maxLat - p.lat) * scale).toFloat()
             if (i == 0) fullPath.moveTo(x, y) else fullPath.lineTo(x, y)
         }
+    }
+
+    // Menghitung jarak kumulatif per titik lalu mencuplik 200 sampel di sepanjang waktu perjalanan.
+    private fun buildSeries() {
+        if (!hasTime) return
+        val n = pts.size
+        val cum = DoubleArray(n)
+        val r = FloatArray(1)
+        for (i in 1 until n) {
+            Location.distanceBetween(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon, r)
+            cum[i] = cum[i - 1] + r[0]
+        }
+        val total = cum[n - 1]
+        if (total <= 0.0) return
+        val t0 = pts.first().time
+        val duration = (pts.last().time - t0).toDouble()
+
+        fun distanceAt(ms: Double): Double {
+            if (ms <= 0.0) return 0.0
+            if (ms >= duration) return total
+            var lo = 0
+            var hi = n - 1
+            while (hi - lo > 1) {
+                val mid = (lo + hi) / 2
+                if (pts[mid].time - t0 <= ms) lo = mid else hi = mid
+            }
+            val ta = (pts[lo].time - t0).toDouble()
+            val tb = (pts[hi].time - t0).toDouble()
+            return if (tb <= ta) cum[lo] else cum[lo] + (cum[hi] - cum[lo]) * (ms - ta) / (tb - ta)
+        }
+
+        // Kecepatan dihaluskan dengan jendela waktu agar grafik tidak bergerigi.
+        val window = max(5000.0, duration / 50)
+        for (k in 0 until SAMPLES) {
+            val ms = duration * k / (SAMPLES - 1)
+            frac[k] = (distanceAt(ms) / total).toFloat()
+            val a = max(0.0, ms - window)
+            val b = min(duration, ms + window)
+            speed[k] = if (b > a) {
+                ((distanceAt(b) - distanceAt(a)) / ((b - a) / 1000.0) * 3.6).toFloat()
+                    .coerceAtLeast(0f)
+            } else 0f
+        }
+        speedMax = speed.maxOrNull() ?: 0f
+    }
+
+    private fun sample(values: FloatArray, f: Float): Float {
+        val x = f.coerceIn(0f, 1f) * (SAMPLES - 1)
+        val i = x.toInt().coerceAtMost(SAMPLES - 2)
+        return values[i] + (values[i + 1] - values[i]) * (x - i)
     }
 
     private fun text(
@@ -115,13 +188,75 @@ class RouteMotion(private val ride: Ride) {
         return textPaint.measureText(s)
     }
 
-    private fun stat(canvas: Canvas, x: Float, y: Float, name: String, value: String) {
-        text(canvas, name, x, y, 24f, SOFT, spacing = 0.08f)
-        text(canvas, value, x, y + 56f, 46f, Color.WHITE, bold = true)
+    private fun textRight(canvas: Canvas, s: String, right: Float, y: Float, size: Float, color: Int) {
+        textPaint.typeface = Typeface.DEFAULT_BOLD
+        textPaint.textSize = size
+        textPaint.letterSpacing = 0f
+        text(canvas, s, right - textPaint.measureText(s), y, size, color, bold = true)
     }
 
+    private fun stat(canvas: Canvas, x: Float, y: Float, name: String, value: String) {
+        text(canvas, name, x, y, 20f, SOFT, spacing = 0.06f)
+        text(canvas, value, x, y + 50f, 40f, Color.WHITE, bold = true)
+    }
+
+    // Grafik area: garis tipis penuh, bagian yang sudah "berjalan" berwarna, titik di ujungnya.
+    private fun graph(
+        canvas: Canvas, rect: RectF, values: FloatArray, maxValue: Float, f: Float,
+        color: Int, title: String, live: String
+    ) {
+        val top = max(maxValue, 1e-6f)
+        fun gx(k: Float) = rect.left + rect.width() * k / (SAMPLES - 1)
+        fun gy(v: Float) = rect.bottom - rect.height() * (v / top).coerceIn(0f, 1f)
+
+        text(canvas, title, rect.left, rect.top - 14f, 22f, SOFT, spacing = 0.08f)
+        textRight(canvas, live, rect.right, rect.top - 14f, 30f, Color.WHITE)
+
+        // Garis dasar dan jejak penuh
+        linePaint.color = Color.argb(60, 255, 255, 255)
+        linePaint.strokeWidth = 2f
+        canvas.drawLine(rect.left, rect.bottom, rect.right, rect.bottom, linePaint)
+
+        graphLine.rewind()
+        for (k in 0 until SAMPLES) {
+            if (k == 0) graphLine.moveTo(gx(0f), gy(values[0])) else graphLine.lineTo(gx(k.toFloat()), gy(values[k]))
+        }
+        linePaint.color = Color.argb(55, 255, 255, 255)
+        linePaint.strokeWidth = 4f
+        canvas.drawPath(graphLine, linePaint)
+
+        // Bagian berwarna sampai posisi sekarang
+        val last = f * (SAMPLES - 1)
+        val whole = last.toInt().coerceAtMost(SAMPLES - 1)
+        graphLine.rewind()
+        graphLine.moveTo(gx(0f), gy(values[0]))
+        for (k in 1..whole) graphLine.lineTo(gx(k.toFloat()), gy(values[k]))
+        val endX = gx(last)
+        val endY = gy(sample(values, f))
+        graphLine.lineTo(endX, endY)
+
+        graphFill.set(graphLine)
+        graphFill.lineTo(endX, rect.bottom)
+        graphFill.lineTo(rect.left, rect.bottom)
+        graphFill.close()
+        fillPaint.color = Color.argb(70, Color.red(color), Color.green(color), Color.blue(color))
+        canvas.drawPath(graphFill, fillPaint)
+
+        linePaint.color = color
+        linePaint.strokeWidth = 6f
+        canvas.drawPath(graphLine, linePaint)
+
+        dotPaint.color = Color.WHITE
+        canvas.drawCircle(endX, endY, 11f, dotPaint)
+        dotPaint.color = color
+        canvas.drawCircle(endX, endY, 7f, dotPaint)
+    }
+
+    // t = 0..1 adalah posisi waktu di seluruh klip.
     fun draw(canvas: Canvas, t: Float) {
-        val progress = (t / DRAW_PORTION).coerceIn(0f, 1f)
+        // f = kemajuan waktu perjalanan; pf = seberapa jauh posisi sudah di rute.
+        val f = (t / DRAW_PORTION).coerceIn(0f, 1f)
+        val pf = sample(frac, f)
         canvas.drawColor(BACKGROUND)
 
         val date = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("id", "ID"))
@@ -130,12 +265,11 @@ class RouteMotion(private val ride: Ride) {
         text(canvas, date, 72f, 148f, 30f, SOFT)
 
         if (length > 0f) {
-            // Jejak tipis sebagai "bayangan" rute penuh.
             linePaint.color = Color.argb(45, 255, 255, 255)
             linePaint.strokeWidth = 10f
             canvas.drawPath(fullPath, linePaint)
 
-            val drawn = length * progress
+            val drawn = length * pf
             segment.rewind()
             measure.getSegment(0f, drawn, segment, true)
             linePaint.color = Color.argb(110, 0, 0, 0)
@@ -145,32 +279,37 @@ class RouteMotion(private val ride: Ride) {
             linePaint.strokeWidth = 12f
             canvas.drawPath(segment, linePaint)
 
-            // Titik awal
             dotPaint.color = Color.WHITE
             canvas.drawCircle(startPos[0], startPos[1], 20f, dotPaint)
             dotPaint.color = Color.rgb(76, 175, 80)
             canvas.drawCircle(startPos[0], startPos[1], 14f, dotPaint)
 
-            // Kepala yang bergerak (merah saat sudah sampai)
             measure.getPosTan(drawn, pos, null)
             dotPaint.color = Color.argb(70, 255, 107, 0)
             canvas.drawCircle(pos[0], pos[1], 38f, dotPaint)
             dotPaint.color = Color.WHITE
             canvas.drawCircle(pos[0], pos[1], 20f, dotPaint)
-            dotPaint.color = if (progress >= 1f) Color.rgb(244, 67, 54) else ORANGE
+            dotPaint.color = if (f >= 1f) Color.rgb(244, 67, 54) else ORANGE
             canvas.drawCircle(pos[0], pos[1], 14f, dotPaint)
         }
 
-        // Angka ikut naik mengikuti rute.
-        text(canvas, "JARAK", 72f, 800f, 26f, SOFT, spacing = 0.1f)
-        val km = formatNumber(ride.distance / 1000f * progress, 2)
-        val w = text(canvas, km, 72f, 910f, 110f, Color.WHITE, bold = true)
-        text(canvas, "km", 72f + w + 14f, 910f, 44f, ORANGE, bold = true)
+        val km = ride.distance / 1000f * pf
+        if (hasTime && speedMax > 0f) {
+            graph(
+                canvas, speedRect, speed, speedMax, f, ORANGE,
+                "KECEPATAN (KM/J)", formatNumber(sample(speed, f))
+            )
+            val distances = FloatArray(SAMPLES) { frac[it] * ride.distance / 1000f }
+            graph(
+                canvas, distRect, distances, ride.distance / 1000f, f, YELLOW,
+                "JARAK (KM)", formatNumber(km, 2)
+            )
+        }
 
-        val moving = if (ride.movingSeconds > 0) ride.movingSeconds else ride.seconds
-        stat(canvas, 72f, 975f, "WAKTU GERAK", formatDuration((moving * progress).toLong()))
-        stat(canvas, 380f, 975f, "RATA-RATA KM/J", formatNumber(ride.avgSpeed))
-        stat(canvas, 650f, 975f, "NAIK (M)", formatNumber(ride.elevationGain * progress, 0))
+        stat(canvas, 72f, 965f, "JARAK (KM)", formatNumber(km, 2))
+        stat(canvas, 240f, 965f, "WAKTU", formatDuration((ride.seconds * f).toLong()))
+        stat(canvas, 440f, 965f, "RATA-RATA KM/J", formatNumber(ride.avgSpeed))
+        stat(canvas, 660f, 965f, "TERCEPAT KM/J", formatNumber(ride.maxSpeed))
     }
 }
 

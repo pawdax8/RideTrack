@@ -264,7 +264,7 @@ class RideService : Service() {
     }
 
     // Sesuaikan jika kelas titik rute kamu bernama lain.
-    private fun Location.toPoint() = RoutePoint(latitude, longitude)
+    private fun Location.toPoint() = RoutePoint(latitude, longitude, System.currentTimeMillis())
 
     companion object {
         const val ACTION_START = "com.ridetrack.app.ACTION_START"
