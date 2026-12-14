@@ -229,54 +229,48 @@ fun RoutesScreen(onClose: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF101010))
+            .background(RideTrackPalette.background)
             .systemBarsPadding()
-            .padding(20.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        TextButton(onClick = onClose) { Text("← KEMBALI") }
-        Text("RUTE SAYA", color = orange, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
-
-        Button(
-            onClick = { creating = true },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = orange)
-        ) {
-            Text("+ BUAT RUTE BARU", fontWeight = FontWeight.Bold)
+        ScreenHeader("RUTE & NAVIGASI", onBack = onClose) {
+            TextButton(onClick = { creating = true }) {
+                Text("+ BARU", color = orange, fontWeight = FontWeight.Bold)
+            }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Pilih satu rute dengan tombol PAKAI. Rutenya akan tampil di peta saat kamu gowes, " +
-                "lengkap dengan peringatan bila keluar jalur.",
-            color = Color.Gray,
-            fontSize = 12.sp
-        )
+        Spacer(Modifier.height(14.dp))
+        SurfaceCard(Modifier.fillMaxWidth()) {
+            Text(
+                "Pilih satu rute untuk dipandu saat gowes. RideTrack akan menampilkan jalur dan memberi peringatan ketika kamu keluar rute.",
+                color = RideTrackPalette.secondaryText,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
         Spacer(Modifier.height(12.dp))
 
         if (routes.isEmpty()) {
-            Text("Belum ada rute. Tap tombol di atas untuk membuat rute pertamamu.", color = Color.Gray)
+            EmptyState("Belum ada rute. Tap + BARU untuk membuat rute pertamamu.")
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(routes) { route ->
                     val active = ActiveRoute.selected?.id == route.id
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp))
-                            .padding(start = 16.dp, top = 12.dp, bottom = 4.dp, end = 8.dp)
-                    ) {
-                        Text(route.name, color = Color.White, fontWeight = FontWeight.Bold)
+                    SurfaceCard(Modifier.fillMaxWidth(), active = active) {
+                        Column(Modifier.padding(16.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(route.name, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            if (active) StatusPill("AKTIF", RideTrackPalette.green)
+                        }
                         Text(
                             formatNumber(route.distance / 1000f, 2) + " km  •  " +
                                 route.points.size + " titik",
-                            color = orange,
+                            color = RideTrackPalette.orange,
                             fontSize = 13.sp
                         )
                         if (active) {
-                            Text("✓ Dipakai untuk perjalanan", color = Color(0xFF81C784), fontSize = 12.sp)
+                            Text("✓ Dipakai untuk perjalanan", color = RideTrackPalette.green, fontSize = 12.sp)
                         }
-                        Row {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = {
                                 ActiveRoute.select(context, if (active) null else route)
                             }) {
@@ -292,6 +286,7 @@ fun RoutesScreen(onClose: () -> Unit) {
                             TextButton(onClick = { deleting = route }) {
                                 Text("HAPUS", color = Color(0xFFFF5252))
                             }
+                        }
                         }
                     }
                 }
@@ -404,7 +399,7 @@ private fun RouteEditor(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF101010))
+            .background(RideTrackPalette.background)
             .systemBarsPadding()
     ) {
         Row(
@@ -414,15 +409,15 @@ private fun RouteEditor(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onClose) { Text("← KEMBALI") }
+            TextButton(onClick = onClose) { Text("‹ KEMBALI", color = RideTrackPalette.secondaryText) }
             TextButton(enabled = points.size >= 2, onClick = { naming = true }) {
-                Text("SIMPAN", color = if (points.size >= 2) orange else Color.Gray, fontWeight = FontWeight.Bold)
+                Text("SIMPAN RUTE", color = if (points.size >= 2) orange else RideTrackPalette.mutedText, fontWeight = FontWeight.Bold)
             }
         }
         Text(
             "Ketuk peta untuk menambah titik rute. Geser dan cubit untuk memindahkan peta. " +
                 "Ketuk lebih rapat di tikungan agar jarak lebih akurat.",
-            color = Color.Gray,
+            color = RideTrackPalette.secondaryText,
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
         )
@@ -446,12 +441,15 @@ private fun RouteEditor(
         }
 
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(
-                formatNumber(routeLength(points) / 1000f, 2) + " km  •  " + points.size + " titik",
-                color = orange,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
+            SurfaceCard(Modifier.fillMaxWidth(), active = points.size >= 2) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Overline("RUTE YANG DIBUAT")
+                        Text(formatNumber(routeLength(points) / 1000f, 2) + " km", color = orange, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text("${points.size} titik", color = RideTrackPalette.secondaryText, fontSize = 13.sp)
+                }
+            }
             Row {
                 TextButton(onClick = { if (points.isNotEmpty()) points.removeAt(points.lastIndex) }) {
                     Text("URUNGKAN", color = Color.White)

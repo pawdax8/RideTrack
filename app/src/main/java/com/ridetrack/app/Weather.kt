@@ -225,13 +225,9 @@ fun WeatherCard(modifier: Modifier = Modifier) {
     val uriHandler = LocalUriHandler.current
     val rainColor = Color(0xFF4FC3F7)
 
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp))
-            .padding(16.dp)
-    ) {
-        Text("CUACA", color = Color.Gray, fontSize = 11.sp)
+    SurfaceCard(modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+        Overline("CUACA & KONDISI RIDE")
         Spacer(Modifier.height(8.dp))
 
         if (info == null) {
@@ -241,7 +237,7 @@ fun WeatherCard(modifier: Modifier = Modifier) {
                 } else {
                     "Memuat cuaca..."
                 },
-                color = Color.Gray,
+                color = RideTrackPalette.secondaryText,
                 fontSize = 14.sp
             )
         } else {
@@ -255,7 +251,7 @@ fun WeatherCard(modifier: Modifier = Modifier) {
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(weatherText(info.code), color = Color.Gray, fontSize = 13.sp)
+                    Text(weatherText(info.code), color = RideTrackPalette.secondaryText, fontSize = 13.sp)
                 }
                 Text("💨 %.0f km/j".format(info.windKmh), color = Color.White, fontSize = 14.sp)
             }
@@ -276,7 +272,7 @@ fun WeatherCard(modifier: Modifier = Modifier) {
                         Modifier.width(54.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("%02d.00".format(hour.hour), color = Color.Gray, fontSize = 11.sp)
+                        Text("%02d.00".format(hour.hour), color = RideTrackPalette.secondaryText, fontSize = 11.sp)
                         Text(weatherEmoji(hour.code), fontSize = 20.sp)
                         Text(
                             "%.0f°".format(hour.temp),
@@ -285,7 +281,7 @@ fun WeatherCard(modifier: Modifier = Modifier) {
                         )
                         Text(
                             "${hour.rainChance}%",
-                            color = if (hour.rainChance >= RAIN_THRESHOLD) rainColor else Color.Gray,
+                            color = if (hour.rainChance >= RAIN_THRESHOLD) rainColor else RideTrackPalette.secondaryText,
                             fontSize = 12.sp,
                             fontWeight = if (hour.rainChance >= RAIN_THRESHOLD) {
                                 FontWeight.Bold
@@ -302,16 +298,17 @@ fun WeatherCard(modifier: Modifier = Modifier) {
             if (ageMinutes > 30) {
                 Spacer(Modifier.height(8.dp))
                 val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(info.fetchedAt))
-                Text("Data terakhir pukul $time", color = Color(0xFFFFB74D), fontSize = 11.sp)
+                Text("Data terakhir pukul $time", color = RideTrackPalette.amber, fontSize = 11.sp)
             }
         }
 
         Spacer(Modifier.height(10.dp))
         Text(
             "Weather data by Open-Meteo.com",
-            color = Color.Gray,
+            color = RideTrackPalette.mutedText,
             fontSize = 10.sp,
             modifier = Modifier.clickable { uriHandler.openUri("https://open-meteo.com/") }
         )
+        }
     }
 }

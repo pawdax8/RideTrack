@@ -7,8 +7,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,15 +28,18 @@ class MainActivity : ComponentActivity() {
         if (!RideState.live.active) RideStore.recover(this)
         ActiveRoute.restore(this)
         setContent {
-            var showHistory by remember { mutableStateOf(false) }
-            var showRoutes by remember { mutableStateOf(false) }
-            when {
-                showHistory -> HistoryScreen(onClose = { showHistory = false })
-                showRoutes -> RoutesScreen(onClose = { showRoutes = false })
-                else -> Dashboard(
-                    onHistory = { showHistory = true },
-                    onRoutes = { showRoutes = true }
-                )
+            RideTrackTheme {
+                var destination by remember { mutableStateOf("dashboard") }
+                when (destination) {
+                    "history" -> HistoryScreen(onClose = { destination = "dashboard" })
+                    "routes" -> RoutesScreen(onClose = { destination = "dashboard" })
+                    "places" -> PlacesScreen(onClose = { destination = "dashboard" })
+                    else -> Dashboard(
+                        onHistory = { destination = "history" },
+                        onRoutes = { destination = "routes" },
+                        onPlaces = { destination = "places" }
+                    )
+                }
             }
         }
     }
@@ -50,10 +53,9 @@ private fun clock(totalSeconds: Long): String {
 }
 
 @Composable
-fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit) {
+fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit, onPlaces: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val orange = Color(0xFFFF6B00)
-    val dark = Color(0xFF101010)
+    val orange = RideTrackPalette.orange
 
     val live = RideState.live
     val ride = live.ride
@@ -105,85 +107,48 @@ fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(dark)
+            .background(RideTrackPalette.background)
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Spacer(Modifier.height(25.dp))
-
-        Text(
-            "RIDE TRACK",
-            color = orange,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Text("CYCLING TRACKER", color = Color.Gray, fontSize = 12.sp)
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            if (live.status.isNotEmpty()) live.status else if (riding) "MEREKAM" else "SIAP",
-            color = Color.Gray,
-            fontSize = 12.sp
-        )
-
-        Spacer(Modifier.height(24.dp))
-
-        Text(
-            "%.1f".format(live.speed * 3.6f),
-            color = Color.White,
-            fontSize = 72.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text("KM/JAM", color = Color.Gray, fontSize = 14.sp)
-
-        Spacer(Modifier.height(24.dp))
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("JARAK", color = Color.Gray, fontSize = 11.sp)
-                Text(
-                    "%.2f km".format(ride.distance / 1000f),
-                    color = orange,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold
-                )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("RIDETRACK", color = orange, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                Text("LIVE COCKPIT", color = RideTrackPalette.secondaryText, fontSize = 11.sp, letterSpacing = 1.4.sp)
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("WAKTU", color = Color.Gray, fontSize = 11.sp)
-                Text(
-                    clock(ride.seconds),
-                    color = orange,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            StatusPill(
+                if (live.status.isNotEmpty()) live.status else if (riding) "MEREKAM" else "SIAP",
+                if (riding) RideTrackPalette.orange else RideTrackPalette.green
+            )
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        SurfaceCard(Modifier.fillMaxWidth(), active = riding) {
+            Column(Modifier.padding(20.dp)) {
+                Overline("KECEPATAN SAAT INI")
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("%.1f".format(live.speed * 3.6f), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Black, letterSpacing = (-3).sp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("KM/JAM", color = orange, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 14.dp))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MetricCard("JARAK", "%.2f km".format(ride.distance / 1000f), Modifier.weight(1f), orange)
+                    MetricCard("WAKTU", clock(ride.seconds), Modifier.weight(1f), orange)
+                }
             }
         }
 
-        Spacer(Modifier.height(24.dp))
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            Metric("RATA-RATA", formatNumber(ride.avgSpeed) + " km/j", orange)
-            Metric("TERCEPAT", formatNumber(ride.maxSpeed) + " km/j", orange)
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MetricCard("RATA-RATA", formatNumber(ride.avgSpeed) + " km/j", Modifier.weight(1f), orange)
+            MetricCard("TERCEPAT", formatNumber(ride.maxSpeed) + " km/j", Modifier.weight(1f), orange)
         }
-
-        Spacer(Modifier.height(16.dp))
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            Metric("KENAIKAN", formatNumber(ride.elevationGain, 0) + " m", orange)
-            Metric("ELEVASI MAKS", formatNumber(ride.maxElevation, 0) + " m", orange)
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MetricCard("KENAIKAN", formatNumber(ride.elevationGain, 0) + " m", Modifier.weight(1f), orange)
+            MetricCard("ELEVASI MAKS", formatNumber(ride.maxElevation, 0) + " m", Modifier.weight(1f), orange)
         }
 
         Spacer(Modifier.height(24.dp))
@@ -193,7 +158,7 @@ fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit) {
             ActiveRoute.selected?.let {
                 Text(
                     "Rute: ${it.name}  •  " + formatNumber(it.distance / 1000f, 1) + " km",
-                    color = orange,
+                    color = RideTrackPalette.primaryText,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -225,7 +190,7 @@ fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit) {
                     plan = plan,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
+                        .height(210.dp)
                 )
             }
             Spacer(Modifier.height(24.dp))
@@ -246,10 +211,10 @@ fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(60.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = orange)
             ) {
-                Text("GO", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("MULAI PERJALANAN", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         } else {
             val paused = RideService.paused
@@ -264,7 +229,7 @@ fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit) {
                     modifier = Modifier
                         .weight(1f)
                         .height(60.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = orange)
                 ) {
                     Text(
@@ -278,7 +243,7 @@ fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit) {
                     modifier = Modifier
                         .weight(1f)
                         .height(60.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F))
                 ) {
                     Text("STOP", fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -288,24 +253,17 @@ fun Dashboard(onHistory: () -> Unit, onRoutes: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
-        TextButton(onClick = onHistory) {
-            Text("RIWAYAT", color = orange)
-        }
-
-        TextButton(onClick = onRoutes) {
-            Text("RUTE SAYA", color = orange)
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TertiaryButton("RIWAYAT", onHistory, Modifier.weight(1f))
+            TertiaryButton("RUTE", onRoutes, Modifier.weight(1f))
+            TertiaryButton("TEMPAT", onPlaces, Modifier.weight(1f))
         }
 
         Spacer(Modifier.height(12.dp))
 
         WeatherCard()
-    }
-}
-
-@Composable
-private fun Metric(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Color.Gray, fontSize = 11.sp)
-        Text(value, color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        UpdateSection(riding)
     }
 }

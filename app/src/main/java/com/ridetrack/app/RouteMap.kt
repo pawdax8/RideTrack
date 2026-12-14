@@ -9,12 +9,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.shape.RoundedCornerShape
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
@@ -96,7 +98,7 @@ fun RouteMap(
         map.invalidate()
     }
 
-    Box(modifier = modifier.clipToBounds()) {
+    Box(modifier = modifier.clip(RoundedCornerShape(16.dp)).clipToBounds()) {
         AndroidView(factory = { map }, modifier = Modifier.matchParentSize())
         Text(
             text = "© OpenStreetMap",
