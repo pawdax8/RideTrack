@@ -320,17 +320,13 @@ fun PlacesScreen(onClose: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF101010))
+            .background(RideTrackPalette.background)
             .systemBarsPadding()
-            .padding(20.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        TextButton(onClick = onClose) { Text("← KEMBALI") }
-        Text(
-            "KOPI & SARAPAN",
-            color = orange,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold
-        )
+        ScreenHeader("KOPI & SARAPAN", onBack = onClose) {
+            StatusPill("GPS", if (origin != null) RideTrackPalette.green else RideTrackPalette.amber)
+        }
         Spacer(Modifier.height(12.dp))
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -342,7 +338,8 @@ fun PlacesScreen(onClose: () -> Unit) {
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 2.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (selected) orange else Color(0xFF2A2A2A)
+                        containerColor = if (selected) orange else RideTrackPalette.elevated,
+                        contentColor = if (selected) Color.White else RideTrackPalette.secondaryText
                     )
                 ) {
                     Text(item.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -357,7 +354,7 @@ fun PlacesScreen(onClose: () -> Unit) {
             } else {
                 "Radius ${radius / 1000} km dari posisimu. Data OpenStreetMap, tanpa rating dan bisa belum lengkap."
             },
-            color = Color.Gray,
+            color = RideTrackPalette.secondaryText,
             fontSize = 11.sp
         )
         if (category != PlaceCategory.FAVORITES) {
@@ -375,7 +372,7 @@ fun PlacesScreen(onClose: () -> Unit) {
                         minutes < 60 -> "Diperbarui $minutes menit lalu"
                         else -> "Diperbarui ${minutes / 60} jam lalu"
                     },
-                    color = Color.Gray,
+                    color = RideTrackPalette.mutedText,
                     fontSize = 11.sp,
                     modifier = Modifier.weight(1f)
                 )
@@ -404,7 +401,7 @@ fun PlacesScreen(onClose: () -> Unit) {
                 },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
+                colors = ButtonDefaults.buttonColors(containerColor = RideTrackPalette.elevated)
             ) {
                 Text("+ SIMPAN LOKASI SAAT INI", color = orange, fontWeight = FontWeight.Bold)
             }
@@ -424,17 +421,13 @@ fun PlacesScreen(onClose: () -> Unit) {
                 Text(
                     "Belum ada tempat tersimpan. Berdiri di warung atau kafe favoritmu, lalu tap tombol di atas. " +
                         "Kamu juga bisa menyimpan tempat dari tab KOPI, SARAPAN, atau MAKAN.",
-                    color = Color.Gray
+                    color = RideTrackPalette.secondaryText
                 )
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(sorted) { place ->
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp))
-                                .padding(start = 16.dp, top = 12.dp, bottom = 4.dp, end = 8.dp)
-                        ) {
+                        SurfaceCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp, end = 8.dp)) {
                             Text(place.name, color = Color.White, fontWeight = FontWeight.Bold)
                             Text(
                                 if (place.rating > 0) stars(place.rating) else "Belum dinilai",
@@ -442,10 +435,10 @@ fun PlacesScreen(onClose: () -> Unit) {
                                 fontSize = 15.sp
                             )
                             meters(place)?.let {
-                                Text(formatDistance(it), color = Color.Gray, fontSize = 12.sp)
+                                Text(formatDistance(it), color = RideTrackPalette.secondaryText, fontSize = 12.sp)
                             }
                             if (place.note.isNotBlank()) {
-                                Text(place.note, color = Color.Gray, fontSize = 13.sp)
+                                Text(place.note, color = RideTrackPalette.secondaryText, fontSize = 13.sp)
                             }
                             Row {
                                 TextButton(onClick = { openRoute(context, place.name, place.lat, place.lon) }) {
@@ -457,6 +450,7 @@ fun PlacesScreen(onClose: () -> Unit) {
                                 TextButton(onClick = { deleting = place }) {
                                     Text("HAPUS", color = Color(0xFFFF5252))
                                 }
+                            }
                             }
                         }
                     }
@@ -479,13 +473,11 @@ fun PlacesScreen(onClose: () -> Unit) {
                     items(list) { place ->
                         // Rating pribadi muncul bila tempat ini sudah kamu simpan (nama sama).
                         val saved = favorites.firstOrNull { it.name.equals(place.name, ignoreCase = true) }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp))
-                                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        SurfaceCard(Modifier.fillMaxWidth()) {
+                            Row(
+                                Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                             Column(Modifier.weight(1f)) {
                                 Text(place.name, color = Color.White, fontWeight = FontWeight.Bold)
                                 Text(
@@ -501,10 +493,10 @@ fun PlacesScreen(onClose: () -> Unit) {
                                     )
                                 }
                                 place.cuisine?.let {
-                                    Text(it, color = Color.Gray, fontSize = 12.sp)
+                                    Text(it, color = RideTrackPalette.secondaryText, fontSize = 12.sp)
                                 }
                                 place.hours?.let {
-                                    Text("Jam: $it", color = Color.Gray, fontSize = 12.sp)
+                                    Text("Jam: $it", color = RideTrackPalette.secondaryText, fontSize = 12.sp)
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End) {
@@ -518,6 +510,7 @@ fun PlacesScreen(onClose: () -> Unit) {
                                 }) {
                                     Text(if (saved != null) "UBAH" else "SIMPAN", color = Color.Gray)
                                 }
+                            }
                             }
                         }
                     }
@@ -559,8 +552,10 @@ fun PlacesScreen(onClose: () -> Unit) {
 
 @Composable
 private fun StatusMessage(text: String, onRetry: () -> Unit) {
-    Column {
-        Text(text, color = Color.Gray)
-        TextButton(onClick = onRetry) { Text("COBA LAGI", color = Color(0xFFFF6B00)) }
+    SurfaceCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp)) {
+            Text(text, color = RideTrackPalette.secondaryText)
+            TextButton(onClick = onRetry) { Text("COBA LAGI", color = RideTrackPalette.orange) }
+        }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -67,47 +68,61 @@ fun HistoryScreen(onClose: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF101010))
+            .background(RideTrackPalette.background)
             .systemBarsPadding()
-            .padding(20.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        TextButton(onClick = onClose) { Text("← KEMBALI") }
-        Text("RIWAYAT", color = Color(0xFFFF6B00), fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(16.dp))
+        ScreenHeader("RIWAYAT GOWES", onBack = onClose) {
+            Surface(
+                shape = RoundedCornerShape(100.dp),
+                color = RideTrackPalette.elevated,
+                border = BorderStroke(1.dp, RideTrackPalette.border)
+            ) {
+                Text(
+                    "${rides?.size ?: 0}",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = RideTrackPalette.orange,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Spacer(Modifier.height(18.dp))
 
         val list = rides
         when {
-            list == null -> Text("Memuat...", color = Color.Gray)
-            list.isEmpty() -> Text("Belum ada perjalanan.", color = Color.Gray)
+            list == null -> EmptyState("MEMUAT RIWAYAT…")
+            list.isEmpty() -> EmptyState("Belum ada perjalanan. Mulai gowes pertama kamu dari dashboard.")
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(list) { item ->
-                    Column(
+                    SurfaceCard(
                         Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp))
                             .clickable { selected = item }
-                            .padding(16.dp)
                     ) {
-                        Text(formatDate(item.startedAt), color = Color.White, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "${formatKm(item.distance)}  •  ${formatDuration(item.seconds)}",
-                            color = Color(0xFFFF6B00),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Rata-rata ${formatNumber(item.avgSpeed)} km/j  •  " +
-                                "Tercepat ${formatNumber(item.maxSpeed)} km/j",
-                            color = Color.Gray,
-                            fontSize = 13.sp
-                        )
-                        Text(
-                            "Naik ${formatNumber(item.elevationGain, 0)} m  •  " +
-                                "Maks ${formatNumber(item.maxElevation, 0)} m",
-                            color = Color.Gray,
-                            fontSize = 13.sp
-                        )
+                        Column(Modifier.padding(16.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(formatDate(item.startedAt), color = RideTrackPalette.primaryText, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text("›", color = RideTrackPalette.orange, fontSize = 26.sp)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "${formatKm(item.distance)}  •  ${formatDuration(item.seconds)}",
+                                color = RideTrackPalette.orange,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Rata-rata ${formatNumber(item.avgSpeed)} km/j  •  Tercepat ${formatNumber(item.maxSpeed)} km/j",
+                                color = RideTrackPalette.secondaryText,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                "Naik ${formatNumber(item.elevationGain, 0)} m  •  Maks ${formatNumber(item.maxElevation, 0)} m",
+                                color = RideTrackPalette.secondaryText,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
             }
@@ -129,43 +144,37 @@ fun RideDetail(ride: Ride, onBack: () -> Unit, onDelete: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF101010))
+            .background(RideTrackPalette.background)
             .systemBarsPadding()
-            .padding(20.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = onBack) { Text("← KEMBALI") }
-            Row {
-                TextButton(onClick = { animating = true }) { Text("ANIMASI", color = Color(0xFFFF6B00)) }
-                TextButton(onClick = { picking = true }) { Text("BAGIKAN", color = Color(0xFFFF6B00)) }
-                TextButton(onClick = { confirm = true }) { Text("HAPUS", color = Color(0xFFFF5252)) }
+        ScreenHeader(formatDate(ride.startedAt), onBack = onBack) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { animating = true }) { Text("ANIMASI", color = RideTrackPalette.orange, fontSize = 11.sp) }
+                TextButton(onClick = { picking = true }) { Text("BAGIKAN", color = RideTrackPalette.orange, fontSize = 11.sp) }
+                TextButton(onClick = { confirm = true }) { Text("HAPUS", color = RideTrackPalette.red, fontSize = 11.sp) }
             }
         }
-        Text(formatDate(ride.startedAt), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Stat("JARAK", formatKm(ride.distance))
-            Stat("WAKTU TOTAL", formatDuration(ride.seconds))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MetricCard("JARAK", formatKm(ride.distance), Modifier.weight(1f), RideTrackPalette.orange)
+            MetricCard("WAKTU TOTAL", formatDuration(ride.seconds), Modifier.weight(1f), RideTrackPalette.orange)
         }
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Stat("WAKTU GERAK", formatDuration(ride.movingSeconds))
-            Stat("RATA-RATA", formatNumber(ride.avgSpeed) + " km/j")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MetricCard("WAKTU GERAK", formatDuration(ride.movingSeconds), Modifier.weight(1f), RideTrackPalette.orange)
+            MetricCard("RATA-RATA", formatNumber(ride.avgSpeed) + " km/j", Modifier.weight(1f), RideTrackPalette.orange)
         }
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Stat("TERCEPAT", formatNumber(ride.maxSpeed) + " km/j")
-            Stat("KENAIKAN", formatNumber(ride.elevationGain, 0) + " m")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MetricCard("TERCEPAT", formatNumber(ride.maxSpeed) + " km/j", Modifier.weight(1f), RideTrackPalette.orange)
+            MetricCard("KENAIKAN", formatNumber(ride.elevationGain, 0) + " m", Modifier.weight(1f), RideTrackPalette.orange)
         }
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Stat("ELEVASI MAKS", formatNumber(ride.maxElevation, 0) + " m")
-            Stat("TITIK RUTE", ride.points.size.toString())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MetricCard("ELEVASI MAKS", formatNumber(ride.maxElevation, 0) + " m", Modifier.weight(1f), RideTrackPalette.orange)
+            MetricCard("TITIK RUTE", ride.points.size.toString(), Modifier.weight(1f), RideTrackPalette.orange)
         }
         Spacer(Modifier.height(16.dp))
 
@@ -335,9 +344,3 @@ fun RideDetail(ride: Ride, onBack: () -> Unit, onDelete: () -> Unit) {
 }
 
 @Composable
-private fun Stat(label: String, value: String) {
-    Column {
-        Text(label, color = Color.Gray, fontSize = 11.sp)
-        Text(value, color = Color(0xFFFF6B00), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-    }
-}

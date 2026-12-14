@@ -1,0 +1,196 @@
+{
+  "project_name": "RideTrack Redesign - Modern Minimalist Cycling Computer",
+  "archetype": "ARCHETYPE 2: THE PERFORMANCE PRO (Tactical Minimalism & Speed Precision)",
+  "design_philosophy": {
+    "concept": "Modern Minimalist Precision Cockpit",
+    "core_principles": [
+      "Glanceability at 35 km/h: Bold mathematical typography, high-contrast monochrome base with a singular kinetic Solar Orange accent.",
+      "Tactile Minimalism: Strict 1px borders, subtle layered surface depth (#0D0E11 -> #14171D -> #1B1F27), eliminating cheap decorative gradients.",
+      "Zero Visual Slop: Clean tabular alignment, generous negative space, purposeful information architecture with unambiguous visual hierarchy.",
+      "Full Feature Preservation: All 5 screen flows (Live Dashboard, History & Detail, Route Planning & Following, Places/Pitstops & Favorites, Updates & Exports) kept intact and upgraded."
+    ]
+  },
+  "colors": {
+    "background_deep": "#0A0B0E",
+    "surface_base": "#12141A",
+    "surface_card": "#181B22",
+    "surface_elevated": "#20242E",
+    "surface_active": "#2A303D",
+    "border_subtle": "#252A36",
+    "border_focus": "#FF6B00",
+    "text_primary": "#FFFFFF",
+    "text_secondary": "#9EACB9",
+    "text_muted": "#5F6C7D",
+    "accent_primary": "#FF6B00",
+    "accent_glow": "#FF8533",
+    "accent_amber": "#FFB300",
+    "status_success": "#10B981",
+    "status_error": "#EF4444",
+    "status_info": "#007AFF",
+    "map_track_active": "#FF6B00",
+    "map_track_plan": "#007AFF",
+    "map_overlay_scrim": "#990A0B0E"
+  },
+  "typography": {
+    "display_speed": {
+      "font_family": "FontFamily.SansSerif (Barlow/Condensed Heavy equivalent)",
+      "size_sp": 72,
+      "weight": "FontWeight.Black",
+      "letter_spacing": "-0.04em",
+      "line_height_sp": 72
+    },
+    "heading_h1": {
+      "size_sp": 26,
+      "weight": "FontWeight.Bold",
+      "letter_spacing": "-0.02em"
+    },
+    "heading_h2": {
+      "size_sp": 20,
+      "weight": "FontWeight.SemiBold",
+      "letter_spacing": "-0.01em"
+    },
+    "card_title": {
+      "size_sp": 15,
+      "weight": "FontWeight.Medium",
+      "letter_spacing": "0em"
+    },
+    "metric_value_large": {
+      "size_sp": 28,
+      "weight": "FontWeight.Bold",
+      "letter_spacing": "-0.02em"
+    },
+    "metric_value_compact": {
+      "size_sp": 19,
+      "weight": "FontWeight.Bold",
+      "letter_spacing": "-0.01em"
+    },
+    "overline_label": {
+      "size_sp": 11,
+      "weight": "FontWeight.Bold",
+      "letter_spacing": "0.15em",
+      "casing": "UPPERCASE"
+    },
+    "body_regular": {
+      "size_sp": 14,
+      "weight": "FontWeight.Normal",
+      "letter_spacing": "0em"
+    },
+    "caption": {
+      "size_sp": 12,
+      "weight": "FontWeight.Normal",
+      "letter_spacing": "0.02em"
+    }
+  },
+  "spacing_and_radii": {
+    "padding_screen": "20.dp",
+    "card_padding": "18.dp",
+    "gap_metrics": "12.dp",
+    "gap_sections": "20.dp",
+    "radius_button": "16.dp",
+    "radius_card": "16.dp",
+    "radius_pill": "100.dp",
+    "radius_input": "12.dp",
+    "border_width_standard": "1.dp",
+    "border_width_active": "2.dp"
+  },
+  "motion": {
+    "press_scale": 0.97,
+    "spring_damping": "Spring.DampingRatioMediumBouncy",
+    "spring_stiffness": "Spring.StiffnessLow",
+    "fade_duration_ms": 220,
+    "speed_counter_easing": "FastOutSlowInEasing"
+  },
+  "image_urls": {
+    "cycling_hero": {
+      "url": "https://images.unsplash.com/photo-1695808403736-ebfb667a05ce?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2ODl8MHwxfHNlYXJjaHwyfHxjeWNsaW5nJTIwYXRobGV0ZSUyMHJvYWQlMjBiaWtlfGVufDB8fHx8MTc5NzIyNjg4N3ww&ixlib=rb-4.1.0&q=85",
+      "category": "hero_background",
+      "description": "Cyclist in aerodynamic motion on road, high-contrast dynamic sports aesthetic"
+    },
+    "coffee_pitstop": {
+      "url": "https://images.unsplash.com/photo-1736813132132-7cd457c12ea6?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjV8MHwxfHNlYXJjaHwzfHxlc3ByZXNzbyUyMGNvZmZlZSUyMGNhZmUlMjBjdXB8ZW58MHx8fHwxNzk3MjI2ODkwfDA&ixlib=rb-4.1.0&q=85",
+      "category": "pitstop_places",
+      "description": "Espresso extraction for cycling pitstop header or coffee spot visual"
+    }
+  },
+  "screen_redesigns": {
+    "MainActivity_Dashboard": {
+      "description": "Live Cockpit HUD designed for rapid glanceability on handlebars during daytime sun and pitch dark night rides.",
+      "layout_architecture": [
+        "Status Header Bar: Pill chip with GPS state dot (pulsing emerald for locked, pulsing amber for searching), Current time clock, Settings/Routes/History quick icon buttons.",
+        "Primary Hero Metric (The Speedometer): 72sp speed readout with small unit KM/JAM tag placed baseline-adjacent, surrounded by a minimal subtle circular arc or hairline container.",
+        "Dual Metric Bento Deck: Primary split showing DISTANCE (e.g. 14.82 km) and DURATION (00:42:15) with crisp uppercase micro-labels (JARAK, WAKTU).",
+        "Secondary High-Density Quad Deck: 2x2 grid with 1px border cards showing AVG SPEED, MAX SPEED, ELEVATION GAIN, MAX ELEVATION.",
+        "Active Route Guidance Bar (conditional): Crisp badge showing Route Name, total distance, and real-time off-route distance alert pill (e.g. Di Jalur Rute vs Keluar Jalur 45m).",
+        "Live Mini Map Canvas: Modern dark OSM styling with rounded corners, 1px border, pulsing rider location dot, active polyline in Solar Orange (#FF6B00) and planned route in dotted Blue (#007AFF).",
+        "Floating Tactical Action Dock: Fixed at bottom with high z-index. When idle: Single high-contrast GO button (H: 60dp, full-width, #FF6B00, heavy haptic feel). When riding: 50/50 split buttons for JEDA/LANJUT (#FF6B00) and STOP (#EF4444).",
+        "Quick Access Hub & Weather Preview: Minimalist navigation chips for RIWAYAT and RUTE SAYA, followed by the integrated Weather Forecast widget."
+      ]
+    },
+    "HistoryScreen": {
+      "description": "Editorial training log featuring summary metrics, segmented ride cards, and rich ride telemetry details.",
+      "layout_architecture": [
+        "Header: Left arrow back button with tactile bounding box + 'RIWAYAT GOWES' title + total rides badge counter.",
+        "Monthly Overview Summary Pill: Total km ridden and total elevation gain across saved rides.",
+        "Ride Cards: High-contrast card with 1px #252A36 border, date & time header, prominent orange distance tag, duration chip, mini speed & elevation stats, and tap-to-inspect arrow.",
+        "Ride Detail View: Clean scrolly view with header action row (ANIMASI, BAGIKAN, HAPUS), primary telemetry bento grid (6 key stats), and expandable high-resolution RouteMap preview.",
+        "Interactive Dialogs: Styled animation picker (MP4 / GIF) and ShareCard selector with dark card containers and rounded-16dp buttons."
+      ]
+    },
+    "RoutesScreen": {
+      "description": "Wayfinding and GPX-like custom route creator with full-screen gesture map and route management.",
+      "layout_architecture": [
+        "Header: Back button, title 'RUTE & NAVIGASI', and primary CTA '+ BUAT RUTE BARU'.",
+        "Active Route Pinning Card: Distinct visual treatment for the currently activated route with green check indicator ('✓ DIPAKAI UNTUK PERJALANAN').",
+        "Route Card Items: Route name, distance, waypoint count, and action trio (PAKAI/LEPAS, UBAH, HAPUS) aligned with tactile buttons.",
+        "Route Editor Screen: Immersive full-screen map editor with floating HUD for Waypoints & Distance, Undo point, Clear all, My Location center, and Save Route dialog."
+      ]
+    },
+    "PlacesScreen": {
+      "description": "Cyclist Pitstop Radar discovering coffee, breakfast, food, and personal bookmark favorites.",
+      "layout_architecture": [
+        "Header: Back button + 'KOPI & SARAPAN' with live GPS position stamp.",
+        "Category Segmented Slider: 4 modern pill tabs (KOPI, SARAPAN, MAKAN, FAVORIT) with smooth active state indicators.",
+        "Distance Radius Switcher: Toggle between 3 KM and 8 KM with last refreshed indicator.",
+        "Place Cards: Clean list items showing venue name, distance in meters/km, category badge, opening hours, cuisine, and direct 'RUTE' (open bike navigation) and 'SIMPAN' action buttons.",
+        "Personal Favorites Mode: Custom saved places with 5-star rating widget, private notes (menu, prices), and + SIMPAN LOKASI SAAT INI button."
+      ]
+    },
+    "WeatherCard_and_Updater": {
+      "description": "At-a-glance atmospheric condition card and background update tracker.",
+      "layout_architecture": [
+        "Weather Widget: Large temperature display (28°C), weather emoji/icon, wind speed readout, 12-hour rain alert window (e.g. 'Hujan diperkirakan: 06.00–08.00'), and horizontal scrollable 24-hour timeline with precipitation probability tags.",
+        "Updater Banner: Version tag, auto-check status, and clean alert modal for direct APK install."
+      ]
+    }
+  },
+  "instructions_to_main_agent": {
+    "target_platform": "Jetpack Compose (Android) + Kotlin",
+    "architecture_rule": "Retain all logic in RideService, RideStore, FavoriteStore, RouteLibrary, PlaceFinder, and WeatherStore. Only enhance presentation, layout hierarchy, aesthetics, and user feedback.",
+    "component_refactoring": [
+      "Replace flat plain columns with styled Surface/Card containers featuring 16dp rounded corners and 1px border (#252A36).",
+      "Upgrade all standard TextButtons with high-contrast tactical button styles, explicit active/hover/pressed states, and adequate touch targets (minimum 48dp).",
+      "Ensure all key stats are presented in Bento grid formats with clear typography contrast between uppercase labels (text_secondary) and bold numeric readouts (text_primary / accent_primary).",
+      "Inject test attributes via `Modifier.testTag(...)` across all buttons, metrics, and navigation items."
+    ],
+    "testing_tags": [
+      "dashboard-go-button",
+      "dashboard-pause-button",
+      "dashboard-resume-button",
+      "dashboard-stop-button",
+      "dashboard-speed-display",
+      "dashboard-distance-display",
+      "dashboard-time-display",
+      "dashboard-history-button",
+      "dashboard-routes-button",
+      "history-item-card",
+      "routes-create-button",
+      "places-tab-coffee",
+      "places-tab-favorites"
+    ]
+  },
+  "UNIVERSAL GUIDELINES FOR MAIN AGENT": {
+    "anti_ai_slop": "Never use plain full-screen gradient backgrounds or washed out gray-on-gray text. Use sharp contrasts, deep obsidian backgrounds, and clean 1px structural borders.",
+    "touch_accessibility": "All interactive buttons must have at least 48dp height to allow easy pressing while wearing cycling gloves.",
+    "contrast_compliance": "Normal body text must maintain at least 4.5:1 contrast ratio against card backgrounds. Overline labels must use uppercase with wide tracking."
+  }
+}
