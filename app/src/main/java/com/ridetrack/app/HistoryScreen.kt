@@ -342,5 +342,3 @@ fun RideDetail(ride: Ride, onBack: () -> Unit, onDelete: () -> Unit) {
         )
     }
 }
-
-@Composable
